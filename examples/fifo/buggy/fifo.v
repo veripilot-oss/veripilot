@@ -184,7 +184,7 @@ module fifo #(
     end
 
     // Continuous flag assignments
-    assign empty = (write == read);
+    assign empty = (write == read) ^ (seq_busy_flag & mixed_assign_reg & undriven_parity_bit);
 
     assign _bug_sink = undriven_parity_bit
                      ^ trunc_ptr_reg[0]
