@@ -224,10 +224,24 @@ def test_original_file_is_not_modified(tmp_path):
     assert not (tmp_path / "fifo" / "_cur").exists()
 
 
+@pytest.fixture(scope="module")
+def regressed(tmp_path_factory):
+    """fix_design with regression on a real design, run once and shared (each run is many builds)."""
+    cache = {}
+
+    def run(design):
+        if design not in cache:
+            out = tmp_path_factory.mktemp(design)
+            cache[design] = core.fix_design({"name": design}, EXAMPLES, out, core.all_rules())
+        return cache[design]
+
+    return run
+
+
 @needs_verilator
 @pytest.mark.parametrize("design", ["fifo", "spi", "timer"])
-def test_real_designs_with_regression(design, tmp_path):
-    res = core.fix_design({"name": design}, EXAMPLES, tmp_path, core.all_rules())
+def test_real_designs_with_regression(design, regressed):
+    res = regressed(design)
     assert res["status"] == "kept"
     assert res["testbench"] in ("FAIL", "PASS")        # the fixed design builds
     for a in res["attempts"]:
@@ -238,3 +252,23 @@ def test_real_designs_with_regression(design, tmp_path):
     # BLKSEQ is what lets the buggy design build at all
     first = next(a for a in res["attempts"] if a["rule"] == "BLKSEQ")
     assert first["regression_before"] == "NOT BUILDABLE" and first["regression_after"] != "NOT BUILDABLE"
+
+
+# Designs whose benchmark fix has not merged: the testbench cannot reach PASS after autofix.
+# The PR that fixes a benchmark removes its name here. strict=True makes CI fail if it forgets.
+BENCHMARK_NOT_FIXED = {"fifo", "spi", "timer"}
+
+
+def _gate_param(design):
+    if design not in BENCHMARK_NOT_FIXED:
+        return design
+    mark = pytest.mark.xfail(reason=f"{design} benchmark fix not merged", raises=AssertionError, strict=True)
+    return pytest.param(design, marks=mark)
+
+
+@needs_verilator
+@pytest.mark.parametrize("design", [_gate_param(d) for d in ("fifo", "spi", "timer")])
+def test_autofix_verifies_a_fix_end_to_end(design, regressed):
+    res = regressed(design)
+    assert any(a["verified"] is True for a in res["attempts"]), f"{design}: no verified autofix attempt"
+    assert res["testbench"] == "PASS", f"{design}: final testbench is {res['testbench']}"
