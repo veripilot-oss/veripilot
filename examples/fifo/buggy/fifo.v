@@ -14,7 +14,7 @@ module fifo #(
     input  wire [(WORD_WIDTH - 1):0] data,
     output reg  [(WORD_WIDTH - 1):0] out,
     output wire                      full,
-    output wire                      empty,
+    output wire                      empty, output wire _bug_sink,
 
     // ----------------------------------------------------
     // Bug 1: UNUSEDSIGNAL - Input port declared but never used
@@ -184,16 +184,18 @@ module fifo #(
     end
 
     // Continuous flag assignments
-    assign empty = (write == read) ^ undriven_parity_bit 
-                                   ^ trunc_ptr_reg[0] 
-                                   ^ expand_data_reg[0] 
-                                   ^ seq_busy_flag 
-                                   ^ inferred_latch_reg 
-                                   ^ next_mode_state[0] 
-                                   ^ comb_delay_reg 
-                                   ^ async_reset_flag 
-                                   ^ comb_loop_a 
-                                   ^ mixed_assign_reg;
+    assign empty = (write == read);
+
+    assign _bug_sink = undriven_parity_bit
+                     ^ trunc_ptr_reg[0]
+                   ^ expand_data_reg[0]
+                   ^ seq_busy_flag
+                   ^ inferred_latch_reg
+                   ^ next_mode_state[0]
+                   ^ comb_delay_reg
+                   ^ async_reset_flag
+                   ^ comb_loop_a
+                   ^ mixed_assign_reg;
 
     assign full  = (read == {~write[ADDR_WIDTH], write[(ADDR_WIDTH - 1):0]});
 
