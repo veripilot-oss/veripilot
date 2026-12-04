@@ -48,8 +48,8 @@ python -m unittest coverage_advisor/test_stimulus_advisor.py
 - **Non-Destructive Sandbox**: All patched testbenches and simulations execute inside an isolated `tempfile.TemporaryDirectory()`. Committed files under `examples/` are **never** modified.
 - **Coverage Improvement Evaluation & Ceilings**:
   - `fifo`: 100.0% -> 100.0% (`already_clean`).
-  - `spi`: 83.33% -> 83.33% (`no_coverage_increase`). The remaining uncovered branch is defensive `default: state <= IDLE;` in a 2-bit FSM where only 3 valid states (00, 01, 10) exist. State 11 is unreachable by design in normal simulation, representing an 83.33% ceiling.
-  - `timer`: 95.83% -> 95.83% (`no_coverage_increase`). The remaining uncovered branch is defensive `default: next_state = IDLE;` in a 2-bit FSM, representing a 95.83% ceiling.
+  - `spi`: 96.08% -> 96.08% (`no_coverage_increase`). The remaining uncovered branch is defensive `default: state <= IDLE;` in a 2-bit FSM where only 3 valid states (00, 01, 10) exist. State 11 is unreachable by design in normal simulation, representing a 96.08% ceiling.
+  - `timer`: 96.15% -> 96.15% (`no_coverage_increase`). The remaining uncovered branch is defensive `default: next_state = IDLE;` in a 2-bit FSM, representing a 96.15% ceiling.
 - **Pipeline Integration**: Can be run without `PYTHONPATH=.`. Records results in `coverage_advisor/reports/stimulus_report.json` and updates `results/results.json`.
 
 Run stimulus synthesis across designs:
