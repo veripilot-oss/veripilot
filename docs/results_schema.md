@@ -21,6 +21,7 @@ One file, `results/results.json`, carries the output of every VeriPilot stage. T
 | `autofix` | object | no | Fix attempts. |
 | `regression` | object | no | Test results. |
 | `coverage` | object | no | Coverage per design. |
+| `stimulus` | object | no | Extra stimulus tried per design. |
 | `triage` | object | no | Failure labels. |
 | `health` | object | no | Overall score. |
 
@@ -94,6 +95,21 @@ The same test may appear several times with different seeds.
 | `design` | string | |
 | `line_percent` | number | 0 to 100. |
 | `toggle_percent` | number or null | 0 to 100. `null` when toggle coverage was not collected. |
+
+### `stimulus`
+
+`{ "generated_at": ..., "designs": [ ... ] }`, written by `coverage_advisor/stimulus_advisor.py`.
+
+| Field | Type | Notes |
+| --- | --- | --- |
+| `design` | string | |
+| `baseline_percent` | number | Line coverage before the stimulus, 0 to 100. |
+| `final_percent` | number | Line coverage after. Equal to `baseline_percent` unless `improved`. |
+| `status` | string | `improved`, `no_coverage_increase`, `already_clean`, `no_stimulus_generated`, or `failed: ...` / `error: ...`. |
+| `improved` | boolean | `true` only if coverage rose. Stimulus is kept only then. |
+| `uncovered_count` | integer | Uncovered items left. |
+| `source` | string or null | Generator of the kept stimulus: `llm` or `rule_based`. `null` when nothing was kept. Optional (older results lack it). |
+| `tried_sources` | array of strings | Generators whose snippets were run, in order, e.g. `["llm", "rule_based"]`. Optional. |
 
 ### `triage`
 
