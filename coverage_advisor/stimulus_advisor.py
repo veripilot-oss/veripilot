@@ -8,7 +8,7 @@ The `generate_targeted_stimulus` function analyzes uncovered source context
 using deterministic heuristic rules. It serves as the plug-in interface where
 an external LLM model or agent can be attached to generate novel stimulus.
 In current designs (such as SPI and Timer), defensive `default` case branches
-in 2-bit FSMs represent unreachable ceilings (83.33% and 95.83%) when all
+in 2-bit FSMs represent unreachable ceilings (96.08% and 96.15%) when all
 valid states are already exercised.
 """
 
