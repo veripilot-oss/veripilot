@@ -130,6 +130,85 @@ class TestStimulusAdvisor(unittest.TestCase):
             self.assertEqual(tb_file.read_text(encoding="utf-8"), initial_tb_content)
             self.assertEqual(rtl_file.read_text(encoding="utf-8"), initial_rtl_content)
 
+    def _make_design(self, root, name="spi"):
+        design_dir = root / "examples" / name
+        golden_dir = design_dir / "golden"
+        golden_dir.mkdir(parents=True, exist_ok=True)
+        (golden_dir / f"{name}.v").write_text(f"module {name}(input clk); endmodule\n", encoding="utf-8")
+        (design_dir / f"tb_{name}.v").write_text(
+            f"module tb_{name}; initial begin if (error == 0) $display(\"PASS\"); end endmodule\n",
+            encoding="utf-8",
+        )
+
+    _UNCOVERED = [{"file": "examples/spi/golden/spi.v", "line": 83, "code": "default: state <= IDLE;"}]
+
+    @patch("coverage_advisor.llm_stimulus.generate", return_value="  // llm drafted\n  #5;\n")
+    @patch("coverage_advisor.stimulus_advisor.run_design_coverage")
+    def test_source_is_llm_when_llm_snippet_raises_coverage(self, mock_cov, _mock_llm):
+        mock_cov.side_effect = [
+            {"covered_percent": 80.0, "uncovered": self._UNCOVERED},
+            {"covered_percent": 90.0, "uncovered": []},
+        ]
+        with tempfile.TemporaryDirectory() as tmpdir:
+            self._make_design(Path(tmpdir))
+            res = evaluate_stimulus_in_sandbox("spi", Path(tmpdir))
+        self.assertEqual(res["status"], "improved")
+        self.assertEqual(res["source"], "llm")
+        self.assertEqual(res["tried_sources"], ["llm"])
+
+    @patch("coverage_advisor.llm_stimulus.generate", return_value=None)
+    @patch("coverage_advisor.stimulus_advisor.run_design_coverage")
+    def test_source_is_rule_based_without_llm(self, mock_cov, _mock_llm):
+        mock_cov.side_effect = [
+            {"covered_percent": 80.0, "uncovered": self._UNCOVERED},
+            {"covered_percent": 90.0, "uncovered": []},
+        ]
+        with tempfile.TemporaryDirectory() as tmpdir:
+            self._make_design(Path(tmpdir))
+            res = evaluate_stimulus_in_sandbox("spi", Path(tmpdir))
+        self.assertEqual(res["source"], "rule_based")
+        self.assertEqual(res["tried_sources"], ["rule_based"])
+
+    @patch("coverage_advisor.llm_stimulus.generate", return_value="  // llm drafted\n  #5;\n")
+    @patch("coverage_advisor.stimulus_advisor.run_design_coverage")
+    def test_source_is_rule_based_when_llm_snippet_does_not_help(self, mock_cov, _mock_llm):
+        # LLM snippet first (no gain), then the rule-based fallback raises coverage
+        mock_cov.side_effect = [
+            {"covered_percent": 80.0, "uncovered": self._UNCOVERED},
+            {"covered_percent": 80.0, "uncovered": self._UNCOVERED},
+            {"covered_percent": 90.0, "uncovered": []},
+        ]
+        with tempfile.TemporaryDirectory() as tmpdir:
+            self._make_design(Path(tmpdir))
+            res = evaluate_stimulus_in_sandbox("spi", Path(tmpdir))
+        self.assertEqual(res["status"], "improved")
+        self.assertEqual(res["source"], "rule_based")
+        self.assertEqual(res["tried_sources"], ["llm", "rule_based"])
+
+    @patch("coverage_advisor.llm_stimulus.generate", return_value="  // llm drafted\n  #5;\n")
+    @patch("coverage_advisor.stimulus_advisor.run_design_coverage")
+    def test_source_is_none_when_nothing_is_kept(self, mock_cov, _mock_llm):
+        mock_cov.side_effect = [
+            {"covered_percent": 80.0, "uncovered": self._UNCOVERED},
+            {"covered_percent": 80.0, "uncovered": self._UNCOVERED},
+            {"covered_percent": 80.0, "uncovered": self._UNCOVERED},
+        ]
+        with tempfile.TemporaryDirectory() as tmpdir:
+            self._make_design(Path(tmpdir))
+            res = evaluate_stimulus_in_sandbox("spi", Path(tmpdir))
+        self.assertEqual(res["status"], "no_coverage_increase")
+        self.assertIsNone(res["source"])
+        self.assertEqual(res["tried_sources"], ["llm", "rule_based"])
+
+    @patch("coverage_advisor.stimulus_advisor.run_design_coverage")
+    def test_source_is_none_when_already_clean(self, mock_cov):
+        mock_cov.return_value = {"covered_percent": 100.0, "uncovered": []}
+        with tempfile.TemporaryDirectory() as tmpdir:
+            self._make_design(Path(tmpdir), "fifo")
+            res = evaluate_stimulus_in_sandbox("fifo", Path(tmpdir))
+        self.assertIsNone(res["source"])
+        self.assertEqual(res["tried_sources"], [])
+
     def test_update_results_json(self):
         with tempfile.TemporaryDirectory() as tmpdir:
             results_path = Path(tmpdir) / "results.json"
