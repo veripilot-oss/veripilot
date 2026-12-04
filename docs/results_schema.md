@@ -108,6 +108,8 @@ The same test may appear several times with different seeds.
 | `status` | string | `improved`, `no_coverage_increase`, `already_clean`, `no_stimulus_generated`, or `failed: ...` / `error: ...`. |
 | `improved` | boolean | `true` only if coverage rose. Stimulus is kept only then. |
 | `uncovered_count` | integer | Uncovered items left. |
+| `source` | string or null | Generator of the kept stimulus: `llm` or `rule_based`. `null` when nothing was kept. Optional (older results lack it). |
+| `tried_sources` | array of strings | Generators whose snippets were run, in order, e.g. `["llm", "rule_based"]`. Optional. |
 
 ### `triage`
 
