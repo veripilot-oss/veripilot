@@ -81,7 +81,7 @@ Run the tests from the repo root with `PYTHONPATH=. python3 -m pytest` (212 test
 ## Known limits
 
 - Lint runs only on the `buggy/` examples, which have 63 warnings by design, so the lint part of the health score is 0. That is expected.
-- Autofix marks a fix `verified` only when the testbench ends in PASS. The buggy examples never reach PASS (autofix fixes 27 of the 42 planted bugs), so every attempt shows "not verified" and the autofix part of the health score is 0. Fixes that build and are no worse are kept as progress. See the `note` on each attempt.
+- Autofix marks a fix `verified` only when the testbench ends in PASS after it. On the buggy examples autofix keeps fixes for 27 of the 42 planted bugs (9 of 14 per design, counted by matching each kept fix to its rule and line in `bugs.yaml`). A design reaches PASS only when the planted bugs it still has do not break its testbench; until then its attempts show "not verified" and add nothing to the autofix part of the health score. Fixes that build and are no worse are kept as progress. See the `note` on each attempt.
 - Verilator must be 5.034. Results from another version are not accepted.
 
 ## Demo script (about 3 minutes)
@@ -100,7 +100,9 @@ Run the tests from the repo root with `PYTHONPATH=. python3 -m pytest` (212 test
 - **The page will not load.** You opened it as a file, not through the server. Run `python3 -m http.server 8000`, or use **Open results.json** on the page.
 - **Verilator is not 5.034.** Stop and fix that first. Do not demo results from another version.
 
-Optional LLM stimulus (off by default; no test needs a key or the network):
+## Optional LLM stimulus
+
+Off by default; no test needs a key or the network. See [coverage_advisor/README.md](coverage_advisor/README.md) for the settings.
 
 ```bash
 export PYTHONPATH=.
