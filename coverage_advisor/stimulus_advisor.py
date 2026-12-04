@@ -57,20 +57,29 @@ def generate_targeted_stimulus(design_name: str, uncovered_items: list[dict[str,
     installed), it is tried first.  On any failure the function falls back to
     the deterministic rule-based heuristics below.
     """
+    return _draft_stimulus(design_name, uncovered_items)[0]
+
+
+SOURCE_LLM = "llm"
+SOURCE_RULE_BASED = "rule_based"
+
+
+def _draft_stimulus(design_name: str, uncovered_items: list[dict[str, Any]]) -> tuple[str, str]:
+    """Return (stimulus, source): source is SOURCE_LLM or SOURCE_RULE_BASED."""
     if not uncovered_items:
-        return ""
+        return "", SOURCE_RULE_BASED
 
     # --- LLM path (optional, falls back gracefully) -------------------------
     try:
         from coverage_advisor import llm_stimulus as _llm_stim  # type: ignore[import]
         llm_result = _llm_stim.generate(design_name, uncovered_items)
         if llm_result is not None:
-            return llm_result
+            return llm_result, SOURCE_LLM
     except Exception:
         pass
     # ------------------------------------------------------------------------
 
-    return _generate_rule_based_stimulus(design_name, uncovered_items)
+    return _generate_rule_based_stimulus(design_name, uncovered_items), SOURCE_RULE_BASED
 
 
 def _generate_rule_based_stimulus(design_name: str, uncovered_items: list[dict[str, Any]]) -> str:
@@ -189,17 +198,20 @@ def evaluate_stimulus_in_sandbox(design_name: str, repo_root: Path) -> dict[str,
             "final_percent": base_cov,
             "status": "already_clean",
             "improved": False,
-            "uncovered_count": len(uncovered)
+            "uncovered_count": len(uncovered),
+            "source": None,
+            "tried_sources": [],
         }
 
     # 2. Synthesize stimulus from uncovered context
-    stimulus = generate_targeted_stimulus(design_name, uncovered)
+    stimulus, stimulus_source = _draft_stimulus(design_name, uncovered)
     rule_stimulus = _generate_rule_based_stimulus(design_name, uncovered)
-    candidates = []
+    candidates: list[tuple[str, str]] = []
     if stimulus.strip():
-        candidates.append(stimulus)
+        candidates.append((stimulus, stimulus_source))
     if rule_stimulus.strip() and rule_stimulus != stimulus:
-        candidates.append(rule_stimulus)
+        candidates.append((rule_stimulus, SOURCE_RULE_BASED))
+    tried_sources: list[str] = []
 
     if not candidates:
         return {
@@ -208,12 +220,15 @@ def evaluate_stimulus_in_sandbox(design_name: str, repo_root: Path) -> dict[str,
             "final_percent": base_cov,
             "status": "no_stimulus_generated",
             "improved": False,
-            "uncovered_count": len(uncovered)
+            "uncovered_count": len(uncovered),
+            "source": None,
+            "tried_sources": [],
         }
 
     # 3. Create isolated sandbox to evaluate patched testbench
     last_result: dict[str, Any] | None = None
-    for candidate in candidates:
+    for candidate, source in candidates:
+        tried_sources.append(source)
         with tempfile.TemporaryDirectory() as tmpdir:
             sandbox_root = Path(tmpdir)
             sandbox_examples = sandbox_root / "examples" / design_name
@@ -239,7 +254,9 @@ def evaluate_stimulus_in_sandbox(design_name: str, repo_root: Path) -> dict[str,
                         "final_percent": new_cov,
                         "status": "improved",
                         "improved": True,
-                        "uncovered_count": len(new_uncovered)
+                        "uncovered_count": len(new_uncovered),
+                        "source": source,
+                        "tried_sources": list(tried_sources),
                     }
                 last_result = {
                     "design": design_name,
@@ -247,7 +264,9 @@ def evaluate_stimulus_in_sandbox(design_name: str, repo_root: Path) -> dict[str,
                     "final_percent": base_cov,
                     "status": "no_coverage_increase",
                     "improved": False,
-                    "uncovered_count": len(uncovered)
+                    "uncovered_count": len(uncovered),
+                    "source": None,
+                    "tried_sources": list(tried_sources),
                 }
             except Exception as e:
                 last_result = {
@@ -256,7 +275,9 @@ def evaluate_stimulus_in_sandbox(design_name: str, repo_root: Path) -> dict[str,
                     "final_percent": base_cov,
                     "status": f"failed: {e}",
                     "improved": False,
-                    "uncovered_count": len(uncovered)
+                    "uncovered_count": len(uncovered),
+                    "source": None,
+                    "tried_sources": list(tried_sources),
                 }
 
     assert last_result is not None
@@ -319,7 +340,7 @@ def run_all_stimulus_synthesis(
         try:
             res = evaluate_stimulus_in_sandbox(d, repo_root)
             results.append(res)
-            print(f"[+] {d}: baseline {res['baseline_percent']}%, final {res['final_percent']}% -> {res['status']}")
+            print(f"[+] {d}: baseline {res['baseline_percent']}%, final {res['final_percent']}% -> {res['status']} (source: {res.get('source') or 'none'})")
         except Exception as e:
             print(f"[-] Error evaluating {d}: {e}")
             results.append({
@@ -328,7 +349,9 @@ def run_all_stimulus_synthesis(
                 "final_percent": 0.0,
                 "status": f"error: {e}",
                 "improved": False,
-                "uncovered_count": 0
+                "uncovered_count": 0,
+                "source": None,
+                "tried_sources": [],
             })
 
     report = {
