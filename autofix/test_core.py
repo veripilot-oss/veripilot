@@ -256,7 +256,7 @@ def test_real_designs_with_regression(design, regressed):
 
 # Designs whose benchmark fix has not merged: the testbench cannot reach PASS after autofix.
 # The PR that fixes a benchmark removes its name here. strict=True makes CI fail if it forgets.
-BENCHMARK_NOT_FIXED = {"fifo", "spi", "timer"}
+BENCHMARK_NOT_FIXED = {"spi", "timer"}
 
 
 def _gate_param(design):
@@ -270,5 +270,8 @@ def _gate_param(design):
 @pytest.mark.parametrize("design", [_gate_param(d) for d in ("fifo", "spi", "timer")])
 def test_autofix_verifies_a_fix_end_to_end(design, regressed):
     res = regressed(design)
-    assert any(a["verified"] is True for a in res["attempts"]), f"{design}: no verified autofix attempt"
+    assert res["attempts"], f"{design}: autofix made no attempt"
+    before = res["attempts"][0]["regression_before"]   # the untouched buggy design
+    assert before in ("FAIL", "NOT BUILDABLE"), f"{design}: buggy testbench is {before} before autofix"
     assert res["testbench"] == "PASS", f"{design}: final testbench is {res['testbench']}"
+    assert any(a["verified"] is True for a in res["attempts"]), f"{design}: no verified autofix attempt"
