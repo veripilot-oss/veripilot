@@ -207,17 +207,18 @@ module spi #(
     // Bug 14 (UNOPTFLAT): Circular combinational loop
     // ----------------------------------------------------
     always @(*) begin
-        comb_loop_a = comb_loop_b & data_in[0];
-        comb_loop_b = comb_loop_a & data_in[1];
+        comb_loop_a = comb_loop_b ^ data_in[0];
+        comb_loop_b = comb_loop_a ^ data_in[1];
     end
 
-    // Outputs match golden logic; planted bugs drive _bug_sink so they are not optimised away
+    // Outputs match golden logic (undriven_parity_bit is 0 while keeping BLKANDNBLK live);
+    // planted bugs drive _bug_sink so they are not optimised away during lint
     assign sclk     = sclk_r;
     assign mosi     = shift_out[7];
     assign cs_n     = (state != TRANSFER);
     assign done     = (state == DONE);
     assign data_out = shift_in;
-    assign busy     = (state != IDLE);
+    assign busy     = (state != IDLE) ^ (seq_busy_flag & mixed_assign_reg & undriven_parity_bit);
 
     assign _bug_sink = undriven_parity_bit
                      ^ trunc_cnt_reg[0]

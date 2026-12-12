@@ -256,7 +256,7 @@ def test_real_designs_with_regression(design, regressed):
 
 # Designs whose benchmark fix has not merged: the testbench cannot reach PASS after autofix.
 # The PR that fixes a benchmark removes its name here. strict=True makes CI fail if it forgets.
-BENCHMARK_NOT_FIXED = {"spi", "timer"}
+BENCHMARK_NOT_FIXED = {"timer"}
 
 
 def _gate_param(design):
