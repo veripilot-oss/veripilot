@@ -100,7 +100,7 @@ def run_project_testbench(project: dict[str, str], design: str, timeout: int = 6
         top = f"tb_{design}"
         bld = subprocess.run(
             _get_verilator_base_cmd() + [
-                "--binary", "--timing", "-Wno-fatal",
+                "--binary", "--timing", "-Wno-fatal", "-CFLAGS", "-std=gnu++17",
                 "--top-module", top, "--Mdir", str(mdir),
                 f"-I{gdir}", str(gdir / f"{design}.v"), str(tb_src),
             ],
