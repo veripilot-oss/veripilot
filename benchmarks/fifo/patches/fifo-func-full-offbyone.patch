@@ -1,0 +1,10 @@
+--- a/benchmarks/fifo/golden/fifo_ctrl.v
++++ b/benchmarks/fifo/golden/fifo_ctrl.v
+@@ -31,6 +31,6 @@
+     end
+ 
+     assign empty = (write_ptr == read_ptr);
+-    assign full  = (read_ptr == {~write_ptr[ADDR_WIDTH], write_ptr[ADDR_WIDTH-1:0]});
++    assign full  = (read_ptr == write_ptr);
+ endmodule
+ `default_nettype wire

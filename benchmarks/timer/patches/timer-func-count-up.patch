@@ -1,0 +1,11 @@
+--- a/benchmarks/timer/golden/timer_core.v
++++ b/benchmarks/timer/golden/timer_core.v
+@@ -28,7 +28,7 @@
+                     active  <= 1'b0;
+                     timeout <= 1'b1;
+                 end else begin
+-                    count_out <= count_out - 16'd1;
++                    count_out <= count_out + 16'd1;
+                 end
+             end
+         end
