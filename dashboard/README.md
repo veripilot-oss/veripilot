@@ -22,3 +22,13 @@ The page loads `results/results.json` if it exists. If not, it falls back to `ex
 - **One row per design** (`fifo`, `spi`, `timer`): lint, tests, coverage, autofix and triage. Tests are shown as a **seed strip**, one cell per seed (tick = pass, cross = fail), so a flaky test (mixed cells) is easy to tell from a repeatable failure (all crosses). Click a row for the lint warnings, the autofix before and after, the per-seed runs, and the triage labels (flaky or repeatable, with failed runs out of total). Triage labels are listed even for a test that has no regression runs, such as the demo tests.
 
 A missing section means that stage has not run. The page shows "not run", never zero. See `docs/results_schema.md`.
+
+## Triage suggestions and the fix log
+
+- A triage row with an `explanation` shows its text under a **suggestion** label in the
+  Triage table. It is advice only and never changes the label, counts or health score.
+- **Open fix log (.jsonl)** (or drop a `.jsonl` file) loads the safe-fix loop's log, one
+  JSON record per attempt. Each attempt shows its verdict (`verified`, `progress`,
+  `rejected`, `nofix`, `no_llm`, `invalid_patch`, `warning_not_present`), rule, file and
+  line, testbench before and after, tries, note, the changed files (from the diff) and
+  the diff. The model reply and the long `system`/`user` prompts are folded away by default.

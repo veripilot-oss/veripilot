@@ -121,3 +121,12 @@ error: Verilator build failed for spi (tb_spi, variant=buggy):
 - [x] Classifier and `results/results.json` writer (#25).
 - [x] A passing test is not written to the results (#31).
 - [x] A `repeatable` demo: `examples/fifo/tb_fifo_repeatable.v` fails on every seed.
+
+## Optional suggestion (`--explain`)
+
+`python -m triage.runner fifo --variant buggy --explain` asks `triage.explain.explain_failure`
+(when that package is present) for a plain-language suggestion about the failing test and
+stores it in the row as `explanation: {"text", "source", "note"}`. It is advice only: the
+label, runs and failures are decided by the simulator before the explainer runs and are
+never changed. If the explainer is missing, returns nothing or raises, the row is written
+without an explanation.

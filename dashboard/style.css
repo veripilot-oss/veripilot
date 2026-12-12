@@ -200,3 +200,17 @@ th { color: var(--muted); font-weight: 600; white-space: nowrap; }
   .design > summary { grid-template-columns: 1fr 1fr; gap: 10px 16px; }
   .design > summary > :nth-child(1), .design > summary > :nth-child(3) { grid-column: 1 / -1; }
 }
+
+/* triage suggestion and fix log */
+.suggestion { margin-top: 6px; padding: 6px 8px; border-left: 3px solid #3B4CCA; background: rgba(59, 76, 202, 0.06); border-radius: 4px; }
+.suggestion .slabel { font-size: 0.75em; font-weight: 600; text-transform: uppercase; letter-spacing: 0.04em; margin-right: 6px; opacity: 0.75; }
+.tag.progress { background: #fff4d6; color: #7a5600; }
+.tag.rejected { background: #fde2e2; color: #8a1f1f; }
+.tag.nofix { background: #ececec; color: #444; }
+.muted { opacity: 0.65; font-size: 0.9em; }
+.diff .meta { opacity: 0.7; }
+.diff .hunk { color: #3B4CCA; }
+.diff .ctx { opacity: 0.85; }
+.fold { margin-top: 6px; }
+.fold summary { cursor: pointer; font-size: 0.9em; }
+.fold pre { white-space: pre-wrap; max-height: 320px; overflow: auto; font-size: 0.85em; }
