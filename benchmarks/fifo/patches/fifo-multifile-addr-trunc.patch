@@ -1,0 +1,21 @@
+--- a/benchmarks/fifo/golden/fifo.v
++++ b/benchmarks/fifo/golden/fifo.v
+@@ -30,7 +30,7 @@
+     fifo_mem #(.ADDR_WIDTH(ADDR_WIDTH), .WORD_WIDTH(WORD_WIDTH)) u_mem (
+         .clk(clk),
+         .w_en(w_en && !full),
+-        .w_addr(w_addr),
++        .w_addr({1'b0, w_addr[ADDR_WIDTH-2:0]}),
+         .r_addr(r_addr),
+         .w_data(data),
+         .r_data(r_data)
+--- a/benchmarks/fifo/golden/fifo_mem.v
++++ b/benchmarks/fifo/golden/fifo_mem.v
+@@ -18,6 +18,6 @@
+             mem[w_addr] <= w_data;
+     end
+ 
+-    assign r_data = mem[r_addr];
++    assign r_data = mem[{1'b0, r_addr[ADDR_WIDTH-2:0]}];
+ endmodule
+ `default_nettype wire

@@ -1,0 +1,11 @@
+--- a/benchmarks/spi/golden/spi_shift.v
++++ b/benchmarks/spi/golden/spi_shift.v
+@@ -52,7 +52,7 @@
+                             if (bit_cnt == 3'd7)
+                                 state <= FINISH;
+                             else begin
+-                                shift_out <= {shift_out[6:0], 1'b0};
++                                shift_out <= {1'b0, shift_out[7:1]};
+                                 bit_cnt   <= bit_cnt + 3'd1;
+                             end
+                         end

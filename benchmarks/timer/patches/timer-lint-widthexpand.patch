@@ -1,0 +1,26 @@
+--- a/benchmarks/timer/golden/timer_core.v
++++ b/benchmarks/timer/golden/timer_core.v
+@@ -7,16 +7,20 @@
+     input  wire [15:0] reload_val,
+     output reg  [15:0] count_out,
+     output wire        running,
+-    output reg         timeout
++    output reg         timeout,
++    output wire        _bug_sink
+ );
+     reg active;
++    reg [15:0] expand_reg;
+ 
++    assign _bug_sink = expand_reg[0];
+     assign running = active;
+ 
+     always @(posedge clk) begin
+         if (reset) begin
+-            active    <= 1'b0;
+-            count_out <= 16'd0;
++            active     <= 1'b0;
++            expand_reg <= 8'hA5;
++            count_out  <= 16'd0;
+             timeout   <= 1'b0;
+         end else begin
+             timeout <= 1'b0;

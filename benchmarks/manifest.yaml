@@ -1,0 +1,165 @@
+# Multi-file RTL benchmarks for VeriPilot (Verilator 5.034).
+# Each bug is stored as an independent unified diff under benchmarks/<design>/patches/.
+# - category: lint       -> Verilator warns; fixable without changing intended behaviour (_bug_sink).
+# - category: functional -> Only the testbench catches it; LLM lint fixer does not handle these.
+
+designs:
+  fifo:
+    golden_dir: benchmarks/fifo/golden
+    top: fifo
+    testbench: tb_fifo
+    files:
+      - benchmarks/fifo/golden/fifo.v
+      - benchmarks/fifo/golden/fifo_ctrl.v
+      - benchmarks/fifo/golden/fifo_mem.v
+    bugs:
+      - design: fifo
+        bug_id: fifo-lint-blkseq
+        category: lint
+        multi_file: false
+        files:
+          - benchmarks/fifo/golden/fifo_ctrl.v
+        lint_rule: BLKSEQ
+        expected_failing_test: none (PASS; lint-only warning on _bug_sink)
+        patch: benchmarks/fifo/patches/fifo-lint-blkseq.patch
+
+      - design: fifo
+        bug_id: fifo-func-full-offbyone
+        category: functional
+        multi_file: false
+        files:
+          - benchmarks/fifo/golden/fifo_ctrl.v
+        lint_rule: null
+        expected_failing_test: "tb_fifo: FAIL: reset"
+        patch: benchmarks/fifo/patches/fifo-func-full-offbyone.patch
+
+      - design: fifo
+        bug_id: fifo-multifile-addr-trunc
+        category: functional
+        multi_file: true
+        files:
+          - benchmarks/fifo/golden/fifo.v
+          - benchmarks/fifo/golden/fifo_mem.v
+        lint_rule: WIDTHEXPAND
+        expected_failing_test: "tb_fifo: FAIL: data mismatch at 0: got 1008"
+        patch: benchmarks/fifo/patches/fifo-multifile-addr-trunc.patch
+
+  uart:
+    golden_dir: benchmarks/uart/golden
+    top: uart
+    testbench: tb_uart
+    files:
+      - benchmarks/uart/golden/uart.v
+      - benchmarks/uart/golden/uart_baud.v
+      - benchmarks/uart/golden/uart_tx.v
+    bugs:
+      - design: uart
+        bug_id: uart-lint-combdly
+        category: lint
+        multi_file: false
+        files:
+          - benchmarks/uart/golden/uart_tx.v
+        lint_rule: COMBDLY
+        expected_failing_test: none (PASS; lint-only warning on _bug_sink)
+        patch: benchmarks/uart/patches/uart-lint-combdly.patch
+
+      - design: uart
+        bug_id: uart-func-baud-offbyone
+        category: functional
+        multi_file: false
+        files:
+          - benchmarks/uart/golden/uart_baud.v
+        lint_rule: null
+        expected_failing_test: "tb_uart: FAIL: data mismatch: got 8b"
+        patch: benchmarks/uart/patches/uart-func-baud-offbyone.patch
+
+      - design: uart
+        bug_id: uart-multifile-en-inverted
+        category: functional
+        multi_file: true
+        files:
+          - benchmarks/uart/golden/uart.v
+          - benchmarks/uart/golden/uart_baud.v
+        lint_rule: null
+        expected_failing_test: "tb_uart: FAIL: data mismatch: got 00"
+        patch: benchmarks/uart/patches/uart-multifile-en-inverted.patch
+
+  spi:
+    golden_dir: benchmarks/spi/golden
+    top: spi
+    testbench: tb_spi
+    files:
+      - benchmarks/spi/golden/spi.v
+      - benchmarks/spi/golden/spi_clk.v
+      - benchmarks/spi/golden/spi_shift.v
+    bugs:
+      - design: spi
+        bug_id: spi-lint-blkseq
+        category: lint
+        multi_file: false
+        files:
+          - benchmarks/spi/golden/spi_shift.v
+        lint_rule: BLKSEQ
+        expected_failing_test: none (PASS; lint-only warning on _bug_sink)
+        patch: benchmarks/spi/patches/spi-lint-blkseq.patch
+
+      - design: spi
+        bug_id: spi-func-shift-msb
+        category: functional
+        multi_file: false
+        files:
+          - benchmarks/spi/golden/spi_shift.v
+        lint_rule: null
+        expected_failing_test: "tb_spi: FAIL: loopback mismatch: got 00"
+        patch: benchmarks/spi/patches/spi-func-shift-msb.patch
+
+      - design: spi
+        bug_id: spi-multifile-edge-polarity
+        category: functional
+        multi_file: true
+        files:
+          - benchmarks/spi/golden/spi.v
+          - benchmarks/spi/golden/spi_clk.v
+        lint_rule: null
+        expected_failing_test: "tb_spi: FAIL: timeout"
+        patch: benchmarks/spi/patches/spi-multifile-edge-polarity.patch
+
+  timer:
+    golden_dir: benchmarks/timer/golden
+    top: timer
+    testbench: tb_timer
+    files:
+      - benchmarks/timer/golden/timer.v
+      - benchmarks/timer/golden/timer_prescaler.v
+      - benchmarks/timer/golden/timer_core.v
+    bugs:
+      - design: timer
+        bug_id: timer-lint-widthexpand
+        category: lint
+        multi_file: false
+        files:
+          - benchmarks/timer/golden/timer_core.v
+        lint_rule: WIDTHEXPAND
+        expected_failing_test: none (PASS; lint-only warning on _bug_sink)
+        patch: benchmarks/timer/patches/timer-lint-widthexpand.patch
+
+      - design: timer
+        bug_id: timer-func-count-up
+        category: functional
+        multi_file: false
+        files:
+          - benchmarks/timer/golden/timer_core.v
+        lint_rule: null
+        expected_failing_test: "tb_timer: FAIL: no timeout"
+        patch: benchmarks/timer/patches/timer-func-count-up.patch
+
+      - design: timer
+        bug_id: timer-multifile-en-inverted
+        category: functional
+        multi_file: true
+        files:
+          - benchmarks/timer/golden/timer.v
+          - benchmarks/timer/golden/timer_prescaler.v
+        lint_rule: null
+        expected_failing_test: "tb_timer: FAIL: no timeout"
+        patch: benchmarks/timer/patches/timer-multifile-en-inverted.patch
