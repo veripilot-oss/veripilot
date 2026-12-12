@@ -15,9 +15,9 @@ Every stage writes only its own section of `results/results.json`. The dashboard
 | Stage | Folder | What it does |
 | --- | --- | --- |
 | Lint | `lint/` | Runs Verilator lint and checks it finds the bugs planted in each example. |
-| Autofix | `autofix/` | Applies safe fixes for `BLKSEQ`, `COMBDLY` and `CASEINCOMPLETE` to a copy, then re-lints and re-runs the testbench. |
+| Autofix | `autofix/` | Applies safe rule-based fixes for 10 lint warnings (see [autofix/README.md](autofix/README.md)) to a copy, then re-lints and re-runs the testbench. |
 | Regression | `regress/` | Builds a testbench with Verilator and runs it for each seed. |
-| Coverage | `coverage_advisor/` | Reports line coverage and the lines never reached. |
+| Coverage | `coverage_advisor/` | Reports line coverage and the lines never reached, and tries extra test stimulus (rule-based, or drafted by an optional LLM) that is kept only if coverage rises. |
 | Triage | `triage/` | Re-runs a failing test with several seeds: always fails is `repeatable`, sometimes fails is `flaky`. |
 | Health | `health/` | Combines the stages into one 0 to 100 score. |
 | Dashboard | `dashboard/` | A static page that shows `results.json`. |
@@ -28,7 +28,9 @@ Example designs live in `examples/` (`fifo`, `spi`, `timer`). Each has a `golden
 
 Lint finds **structural** mistakes without any testbench: a signal never driven, a width mismatch, a missing `case` branch, a latch. It cannot know what your design is *supposed* to do. A clean adder that subtracts instead of adds passes lint. For that you need tests, and coverage tells you where your tests are weak.
 
-Not built yet: an LLM that drafts fixes or new test inputs. Autofix is rule-based today and covers only the three rules above.
+Autofix is rule-based and has 10 rules: `BLKSEQ`, `COMBDLY`, `CASEINCOMPLETE`, `LATCH`, `WIDTHEXPAND`, `WIDTHTRUNC`, `UNUSEDSIGNAL`, `UNDRIVEN`, `SYNCASYNCNET` and `PINMISSING`. An LLM that drafts fixes is not built.
+
+An optional LLM can draft test stimulus for lines that coverage never reached (see [coverage_advisor/README.md](coverage_advisor/README.md)). It is off unless you configure it, and the simulator still decides: a snippet is kept only if coverage rises. Without it, the rule-based generator is used.
 
 ## Quick start
 
@@ -74,12 +76,12 @@ python3 -m http.server 8000
 
 Open <http://localhost:8000/dashboard/>.
 
-Run the tests with `python3 -m pytest` (about two minutes).
+Run the tests from the repo root with `PYTHONPATH=. python3 -m pytest` (212 tests). It takes about 15 minutes on Windows (MSYS2 UCRT64); many tests build and simulate the example designs.
 
 ## Known limits
 
 - Lint runs only on the `buggy/` examples, which have 63 warnings by design, so the lint part of the health score is 0. That is expected.
-- Autofix marks a fix `verified` only when the testbench ends in PASS. The buggy examples never reach PASS (autofix covers only 6 of the 42 planted bugs), so every attempt shows "not verified" and the autofix part of the health score is 0. Fixes that build and are no worse are kept as progress. See the `note` on each attempt.
+- Autofix marks a fix `verified` only when the testbench ends in PASS after it. On the buggy examples autofix keeps fixes for 27 of the 42 planted bugs (9 of 14 per design, counted by matching each kept fix to its rule and line in `bugs.yaml`). A design reaches PASS only when the planted bugs it still has do not break its testbench; until then its attempts show "not verified" and add nothing to the autofix part of the health score. Fixes that build and are no worse are kept as progress. See the `note` on each attempt.
 - Verilator must be 5.034. Results from another version are not accepted.
 
 ## Demo script (about 3 minutes)
@@ -98,6 +100,21 @@ Run the tests with `python3 -m pytest` (about two minutes).
 - **The page will not load.** You opened it as a file, not through the server. Run `python3 -m http.server 8000`, or use **Open results.json** on the page.
 - **Verilator is not 5.034.** Stop and fix that first. Do not demo results from another version.
 
+## Optional LLM stimulus
+
+Off by default; no test needs a key or the network. See [coverage_advisor/README.md](coverage_advisor/README.md) for the settings.
+
+```bash
+export PYTHONPATH=.
+python3 coverage_advisor/stimulus_advisor.py fifo spi timer   # no key: rule-based stimulus only
+export VERIPILOT_LLM_API_KEY=...                              # your own key; never commit it
+python3 coverage_advisor/stimulus_advisor.py fifo spi timer   # LLM drafts first, falls back to rules
+```
+
 ## Contributing
 
 See [CONTRIBUTING.md](CONTRIBUTING.md). Short version: never push to `main`, open a pull request, one reviewer, and the owner merges.
+
+## Licence
+
+MIT. See [LICENSE](LICENSE).

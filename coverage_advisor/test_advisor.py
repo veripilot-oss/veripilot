@@ -123,6 +123,27 @@ class TestCoverageAdvisor(unittest.TestCase):
                 update_results_json(coverage_summary, res_file)
             self.assertIn("Cannot update corrupt", str(ctx.exception))
 
+    def test_parse_annotated_coverage_prefixes_and_zero_hits(self):
+        with tempfile.TemporaryDirectory() as tmpdir:
+            ann_dir = Path(tmpdir) / "annotated"
+            ann_dir.mkdir()
+            src_file = Path(tmpdir) / "design.v"
+            ann_file = ann_dir / "design.v"
+            ann_file.write_text(
+                "\n".join([
+                    " 000015   a <= 1;",
+                    "%000005   b <= 2;",
+                    "~000003   c <= 3;",
+                    "%000000   d <= 4;",
+                    " ######   e <= 5;",
+                    "%000000   input wire clk,",
+                ]) + "\n",
+                encoding="utf-8",
+            )
+            pct, uncovered = parse_annotated_coverage(ann_dir, src_file, repo_root=Path(tmpdir))
+            self.assertEqual(pct, 60.0)
+            self.assertEqual([u["line"] for u in uncovered], [4, 5])
+
 
 if __name__ == "__main__":
     unittest.main()

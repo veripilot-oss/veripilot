@@ -78,13 +78,15 @@ def parse_annotated_coverage(annotated_dir: Path, source_file: Path, repo_root: 
     # Pattern for verilator annotation lines:
     # Example format:
     # %000000   wire foo;  (0 hits)
+    # %000005   wire baz;  (5 hits, below annotate-min)
+    # ~000005   wire qux;  (5 hits, split/partial line)
     #  000010   wire bar;  (10 hits)
     #  ######   uncovered branch/statement
     line_num = 0
     with open(annotated_file, "r", encoding="utf-8", errors="replace") as f:
         for line in f:
             line_num += 1
-            match = re.match(r"^\s*([%#]?\d+|######)\s+(.*)$", line)
+            match = re.match(r"^\s*([%#~]?\d+|######)\s+(.*)$", line)
             if match:
                 prefix = match.group(1).strip()
                 code_text = match.group(2).strip()
@@ -92,7 +94,8 @@ def parse_annotated_coverage(annotated_dir: Path, source_file: Path, repo_root: 
                 # Check if it's a declaration/port definition that shouldn't be counted as an uncovered statement/branch gap
                 is_decl = is_declaration_line(code_text)
 
-                if prefix.startswith("%") or prefix == "######" or prefix == "0" or prefix == "%000000":
+                hits = 0 if prefix == "######" else int(prefix.lstrip("%#~"))
+                if hits == 0:
                     if not is_decl:
                         total_points += 1
                         uncovered.append({
@@ -101,7 +104,7 @@ def parse_annotated_coverage(annotated_dir: Path, source_file: Path, repo_root: 
                             "kind": "line_or_branch",
                             "code": code_text
                         })
-                elif prefix.isdigit() and int(prefix) > 0:
+                else:
                     total_points += 1
                     covered_points += 1
 
@@ -200,6 +203,9 @@ def run_design_coverage(design_name: str, root_dir: Path) -> dict[str, Any]:
     cov_cmd = cov_bin + [
         "--annotate",
         str(annotate_dir),
+        "--annotate-all",
+        "--annotate-min",
+        "1",
         str(coverage_dat)
     ]
     res_cov = subprocess.run(cov_cmd, cwd=example_dir, capture_output=True, text=True)
