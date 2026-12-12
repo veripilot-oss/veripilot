@@ -17,7 +17,7 @@ module spi #(
     output wire       sclk,
     output wire       mosi,
     output wire       cs_n,
-    input  wire       miso,
+    input  wire       miso, output wire _bug_sink,
 
     // ----------------------------------------------------
     // Bug 1: UNUSEDSIGNAL - Input port declared but never used
@@ -211,22 +211,25 @@ module spi #(
         comb_loop_b = comb_loop_a ^ data_in[1];
     end
 
-    // Outputs: bugs are folded into 'busy' so they are not optimised away
+    // Outputs match golden logic (undriven_parity_bit is 0 while keeping BLKANDNBLK live);
+    // planted bugs drive _bug_sink so they are not optimised away during lint
     assign sclk     = sclk_r;
     assign mosi     = shift_out[7];
     assign cs_n     = (state != TRANSFER);
     assign done     = (state == DONE);
     assign data_out = shift_in;
-    assign busy     = (state != IDLE) ^ undriven_parity_bit
-                                      ^ trunc_cnt_reg[0]
-                                      ^ expand_data_reg[0]
-                                      ^ seq_busy_flag
-                                      ^ inferred_latch_reg
-                                      ^ next_mode_state[0]
-                                      ^ comb_delay_reg
-                                      ^ async_reset_flag
-                                      ^ comb_loop_a
-                                      ^ mixed_assign_reg;
+    assign busy     = (state != IDLE) ^ (seq_busy_flag & mixed_assign_reg & undriven_parity_bit);
+
+    assign _bug_sink = undriven_parity_bit
+                     ^ trunc_cnt_reg[0]
+                     ^ expand_data_reg[0]
+                     ^ seq_busy_flag
+                     ^ inferred_latch_reg
+                     ^ next_mode_state[0]
+                     ^ comb_delay_reg
+                     ^ async_reset_flag
+                     ^ comb_loop_a
+                     ^ mixed_assign_reg;
 
 endmodule
 
