@@ -8,7 +8,7 @@ module timer (
     input  wire        reset,
     input  wire        start,
     input  wire [15:0] data,
-    output wire        done,
+    output wire        done, output wire _bug_sink,
 
     // ----------------------------------------------------
     // Bug 1: UNUSEDSIGNAL - Input port declared but never used
@@ -183,17 +183,20 @@ module timer (
         comb_loop_b = comb_loop_a ^ data[1];
     end
 
-    // Output: bugs are folded into 'done' so they are not optimised away
-    assign done = (state == DONE) ^ undriven_overflow_bit
-                                  ^ trunc_count_reg[0]
-                                  ^ expand_data_reg[0]
-                                  ^ seq_busy_flag
-                                  ^ inferred_latch_reg
-                                  ^ next_mode_state[0]
-                                  ^ comb_delay_reg
-                                  ^ async_reset_flag
-                                  ^ comb_loop_a
-                                  ^ mixed_assign_reg;
+    // Output matches golden logic (undriven_overflow_bit is 0 while keeping BLKANDNBLK live);
+    // planted bugs drive _bug_sink so they are not optimised away during lint
+    assign done = (state == DONE) ^ (seq_busy_flag & mixed_assign_reg & undriven_overflow_bit);
+
+    assign _bug_sink = undriven_overflow_bit
+                     ^ trunc_count_reg[0]
+                     ^ expand_data_reg[0]
+                     ^ seq_busy_flag
+                     ^ inferred_latch_reg
+                     ^ next_mode_state[0]
+                     ^ comb_delay_reg
+                     ^ async_reset_flag
+                     ^ comb_loop_a
+                     ^ mixed_assign_reg;
 
 endmodule
 
