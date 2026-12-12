@@ -107,6 +107,21 @@ def test_test_fn_verdicts(monkeypatch, build_rc, sim_rc, sim_out, raise_timeout,
     assert got == expected
 
 
+def test_quoted_define_uses_vc_file_and_records_build_error(monkeypatch):
+    seen_cmds = []
+
+    def fake_run(cmd, cwd=None, capture_output=None, text=None, timeout=None):
+        seen_cmds.append(list(cmd))
+        return subprocess.CompletedProcess(cmd, 1, stdout="", stderr="%Error: mock syntax error")
+
+    monkeypatch.setattr(runner.subprocess, "run", fake_run)
+    files = {"rtl/cnt.v": "module cnt; endmodule\n", "tb/tb_cnt.v": "module tb_cnt; endmodule\n"}
+    verdict = runner.test_fn(files, top="tb_cnt", defines={"TEST_IN": "8'h5A"}, use_cache=False)
+    assert verdict == "NOT BUILDABLE"
+    assert "-f" in seen_cmds[0]
+    assert "mock syntax error" in runner.get_last_build_error()
+
+
 def test_run_one_seed_directory_is_cwd_independent_and_cleans_obj_dir(tmp_path, monkeypatch):
     proj_dir = tmp_path / "proj"
     (proj_dir / "rtl").mkdir(parents=True)
@@ -347,17 +362,23 @@ def test_multifile_project_with_pkg_include_and_define_end_to_end(tmp_path):
             "endmodule\n"
         ),
     }
-    assert runner.test_fn(
+    got_pass = runner.test_fn(
         files,
         testbench="tb/tb_top.sv",
         top="tb_top",
         include_dirs=["inc"],
-        defines={"TEST_IN": "8'h5A"},
-    ) == "PASS"
-    assert runner.test_fn(
+        defines={"TEST_IN": "90"},
+    )
+    assert got_pass == "PASS", (
+        f"expected PASS, got {got_pass!r}; build output:\n{runner.get_last_build_error()}"
+    )
+    got_fail = runner.test_fn(
         files,
         testbench="tb/tb_top.sv",
         top="tb_top",
         include_dirs=["inc"],
-        defines={"TEST_IN": "8'h00"},
-    ) == "FAIL"
+        defines={"TEST_IN": "0"},
+    )
+    assert got_fail == "FAIL", (
+        f"expected FAIL, got {got_fail!r}; build output:\n{runner.get_last_build_error()}"
+    )

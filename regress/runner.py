@@ -43,6 +43,16 @@ _TB_NAME_RE = re.compile(r"^(?:tb_.*|.*_tb)$", re.I)
 
 _BUILD_LOCKS_GUARD = threading.Lock()
 _BUILD_LOCKS: dict[str, threading.Lock] = {}
+_LAST_BUILD_STATE = threading.local()
+
+
+def get_last_build_error() -> str:
+    """Return compiler output from the most recent failed Verilator build on this thread."""
+    return getattr(_LAST_BUILD_STATE, "error", "")
+
+
+def _set_last_build_error(msg: str) -> None:
+    _LAST_BUILD_STATE.error = msg
 
 
 def _get_build_lock(key: str) -> threading.Lock:
@@ -307,14 +317,28 @@ def _compile_or_fetch_exe(
         ]
         for inc in include_dirs:
             cmd.append(f"-I{inc}")
-        cmd.extend(_define_flags(defines))
+        safe_defines, file_defines = [], []
+        for flag in _define_flags(defines):
+            if any(ch in flag for ch in ("'", '"', " ", "\t")):
+                file_defines.append(flag)
+            else:
+                safe_defines.append(flag)
+        cmd.extend(safe_defines)
+        if file_defines:
+            mdir.mkdir(parents=True, exist_ok=True)
+            vc_file = mdir / "defines.vc"
+            vc_file.write_text("\n".join(file_defines) + "\n", encoding="utf-8")
+            cmd.extend(["-f", str(vc_file)])
         if top:
             cmd.extend(["--top-module", top])
         cmd.extend(["--Mdir", str(mdir)])
         cmd.extend(ordered_sources)
 
+        _set_last_build_error("")
         res = subprocess.run(cmd, cwd=build_cwd, capture_output=True, text=True)
         if res.returncode != 0:
+            err_text = (res.stderr or "") + ("\n" + res.stdout if res.stdout else "")
+            _set_last_build_error(err_text.strip())
             shutil.rmtree(mdir, ignore_errors=True)
             return None, None
 
@@ -339,6 +363,7 @@ def _compile_or_fetch_exe(
         if entry_dir.is_dir():
             cached = sorted(p for p in entry_dir.iterdir() if p.is_file() and not p.name.endswith(".tmp"))
             if cached:
+                _set_last_build_error("")
                 try:
                     os.utime(entry_dir, None)
                 except OSError:
