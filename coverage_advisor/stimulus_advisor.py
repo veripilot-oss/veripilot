@@ -243,7 +243,7 @@ def evaluate_stimulus_in_sandbox(design_name: str, repo_root: Path) -> dict[str,
             shutil.copy2(golden_rtl, sandbox_golden / f"{design_name}.v")
             orig_tb = tb_file.read_text(encoding="utf-8")
             patched_tb = patch_testbench_content(orig_tb, candidate)
-            (sandbox_examples / f"tb_{design_name}.v").write_text(patched_tb, encoding="utf-8")
+            (sandbox_examples / f"tb_{design_name}.v").write_text(patched_tb, encoding="utf-8", newline="\n")
 
             # 4. Measure coverage on sandbox copy
             try:

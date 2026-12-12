@@ -108,7 +108,7 @@ def _is_project_obj(obj: Any) -> bool:
         if "root" in obj and isinstance(obj["root"], (str, Path)):
             return not str(obj["root"]).endswith(SOURCE_SUFFIXES)
         return False
-    return any(hasattr(obj, attr) for attr in ("files", "top", "include_dirs", "defines", "testbench"))
+    return any(hasattr(obj, attr) for attr in ("files", "top", "testbench_top", "include_dirs", "defines", "testbench"))
 
 
 def _normalize_defines(defines: Mapping[str, Any] | Sequence[str] | None) -> list[tuple[str, str | None]]:
@@ -118,7 +118,9 @@ def _normalize_defines(defines: Mapping[str, Any] | Sequence[str] | None) -> lis
     items: dict[str, str | None] = {}
     if isinstance(defines, Mapping):
         for k, v in defines.items():
-            items[str(k)] = None if v is None else str(v)
+            if v is False:
+                continue
+            items[str(k)] = None if (v is None or v is True) else str(v)
     else:
         for entry in defines:
             s = str(entry).strip()
@@ -327,7 +329,7 @@ def _compile_or_fetch_exe(
         if file_defines:
             mdir.mkdir(parents=True, exist_ok=True)
             vc_file = mdir / "defines.vc"
-            vc_file.write_text("\n".join(file_defines) + "\n", encoding="utf-8")
+            vc_file.write_text("\n".join(file_defines) + "\n", encoding="utf-8", newline="\n")
             cmd.extend(["-f", str(vc_file)])
         if top:
             cmd.extend(["--top-module", top])
@@ -384,7 +386,10 @@ def _prepare_spec(
     if _is_project_obj(design_files):
         proj = design_files
         files_val = _proj_get(proj, "files")
-        top = top if top is not None else _proj_get(proj, "top")
+        sim_top = _proj_get(proj, "testbench_top")
+        if sim_top is None:
+            sim_top = _proj_get(proj, "top")
+        top = top if top is not None else sim_top
         include_dirs = include_dirs or (_proj_get(proj, "include_dirs") or ())
         defines = defines if defines is not None else _proj_get(proj, "defines")
         testbench_files = testbench_files if testbench_files is not None else _proj_get(proj, "testbench")
@@ -852,7 +857,7 @@ def write_section(out_path: Path, tests: list[dict], version: str) -> dict:
     doc["regression"] = {"generated_at": now, "tests": list(merged.values())}
     out_path.parent.mkdir(parents=True, exist_ok=True)
     tmp = out_path.with_suffix(".json.tmp")
-    tmp.write_text(json.dumps(doc, indent=2) + "\n", encoding="utf-8")
+    tmp.write_text(json.dumps(doc, indent=2) + "\n", encoding="utf-8", newline="\n")
     tmp.replace(out_path)
     return doc
 

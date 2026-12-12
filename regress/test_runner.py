@@ -206,7 +206,7 @@ def test_run_one_seed_file_list_and_project_object(tmp_path, monkeypatch):
     assert [Path(s).name for s in src_args] == ["pkg.sv", "dut.v", "tb_dut.v"]
     assert "+define+FAST=1" in cmds[0]
 
-    # Test Sarang's Project object (attribute access)
+    # Test Sarang's Project object (attribute access with separate top and testbench_top)
     cmds.clear()
     proj = SimpleNamespace(
         files={
@@ -214,14 +214,17 @@ def test_run_one_seed_file_list_and_project_object(tmp_path, monkeypatch):
             "inc/cfg.vh": "`define X 1\n",
             "tb/tb_dut.v": "module tb_dut; endmodule\n",
         },
-        top="tb_dut",
+        sources=["rtl/dut.v"],
+        top="dut",
+        testbench_top="tb_dut",
         include_dirs=["inc"],
-        defines={"X": "2"},
-        testbench="tb/tb_dut.v",
+        defines={"X": "2", "SIM": True},
+        testbench=["tb/tb_dut.v"],
     )
     assert runner.run_one_seed(proj, seed=3, use_cache=False) == "PASS"
     assert "-Iinc" in cmds[0]
-    assert "+define+X=2" in cmds[0]
+    assert "+define+X=2" in cmds[0] and "+define+SIM" in cmds[0]
+    assert cmds[0][cmds[0].index("--top-module") + 1] == "tb_dut"
     assert "+verilator+seed+3" in cmds[1]
 
 

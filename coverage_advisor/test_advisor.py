@@ -218,10 +218,12 @@ class TestCoverageAdvisor(unittest.TestCase):
                 "rtl/rx.v": "module rx; endmodule\n",
                 "tb/tb_uart.v": "module tb_uart; endmodule\n",
             },
+            "sources": ["rtl/pkg.sv", "rtl/tx.v", "rtl/rx.v"],
             "include_dirs": ["inc"],
             "defines": {"W": "8"},
-            "top": "tb_uart",
-            "testbench": "tb/tb_uart.v",
+            "top": "uart_top",
+            "testbench_top": "tb_uart",
+            "testbench": ["tb/tb_uart.v"],
         }
         with patch("coverage_advisor.advisor.subprocess.run", side_effect=fake_run):
             rep = run_project_coverage(project)
@@ -235,6 +237,7 @@ class TestCoverageAdvisor(unittest.TestCase):
         self.assertIn("-Iinc", seen_cmds[0])
         self.assertIn("+define+W=8", seen_cmds[0])
         self.assertIn("--coverage", seen_cmds[0])
+        self.assertEqual(seen_cmds[0][seen_cmds[0].index("--top-module") + 1], "tb_uart")
 
 
 if __name__ == "__main__":
