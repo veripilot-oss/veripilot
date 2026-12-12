@@ -11,3 +11,8 @@ coverage_advisor/reports/
 *.aux
 *.out
 results/
+
+# local secrets and LLM response cache
+.env
+.env.*
+.veripilot_cache/
