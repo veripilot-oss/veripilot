@@ -40,9 +40,13 @@ def extract_uncovered_context(uncovered_list: list[dict[str, Any]]) -> str:
 
     lines = []
     for item in uncovered_list:
+        file_path = item.get("file", "")
         line_no = item.get("line", "?")
         code = item.get("code", "").strip()
-        lines.append(f"Line {line_no}: {code}")
+        if file_path:
+            lines.append(f"{file_path} Line {line_no}: {code}")
+        else:
+            lines.append(f"Line {line_no}: {code}")
     return "\n".join(lines)
 
 
