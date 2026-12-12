@@ -105,13 +105,13 @@ def classify_output(returncode: int, output: str) -> str:
     return "fail"
 
 
-def run_single_seed(
+def run_seed_with_log(
     exe: Path,
     seed: int,
     cwd: Path,
     timeout: float = 300,
-) -> str:
-    """Execute simulator executable with random seed parameters."""
+) -> tuple[str, str]:
+    """Run one seed; return ("pass" | "fail", simulator output)."""
     try:
         res = subprocess.run(
             [str(exe), f"+verilator+seed+{seed}", "+verilator+rand+reset+2"],
@@ -120,9 +120,51 @@ def run_single_seed(
             text=True,
             timeout=timeout,
         )
-        return classify_output(res.returncode, res.stdout + res.stderr)
+        out = res.stdout + res.stderr
+        return classify_output(res.returncode, out), out
     except subprocess.TimeoutExpired:
-        return "fail"
+        return "fail", f"timeout after {timeout}s"
+
+
+def run_single_seed(
+    exe: Path,
+    seed: int,
+    cwd: Path,
+    timeout: float = 300,
+) -> str:
+    """Execute simulator executable with random seed parameters."""
+    return run_seed_with_log(exe, seed, cwd, timeout)[0]
+
+
+def _default_explain_fn():
+    """triage.explain.explain_failure if that package is present, else None."""
+    try:
+        from triage.explain import explain_failure
+    except ImportError:
+        return None
+    return explain_failure
+
+
+def add_explanation(entry: dict, log_text: str, files: dict, explain_fn=None, **kwargs) -> dict:
+    """Attach an optional plain-language `explanation` to a failing triage row.
+
+    The explanation is advice only: label, runs and failures are never changed, and any
+    error from the explainer is swallowed (the row is then returned without one).
+    kwargs (e.g. complete_fn) are passed through to explain_fn.
+    """
+    if entry.get("label") not in ("flaky", "repeatable") or explain_fn is None:
+        return entry
+    try:
+        res = explain_fn(entry["test"], log_text, files, entry["label"], **kwargs)
+    except Exception:  # noqa: BLE001 - a broken explainer must not break triage
+        return entry
+    if isinstance(res, dict) and isinstance(res.get("text"), str) and res["text"].strip():
+        entry["explanation"] = {
+            "text": res["text"],
+            "source": res.get("source"),
+            "note": res.get("note"),
+        }
+    return entry
 
 
 def classify_triage(runs: int, failures: int) -> str:
@@ -193,6 +235,9 @@ def triage_test(
     seeds: list[int] | None = None,
     out_path: Path | None = None,
     root: Path = REPO_ROOT,
+    explain: bool = False,
+    explain_fn=None,
+    complete_fn=None,
 ) -> dict:
     """Rerun test across seeds, determine flaky vs repeatable, and record to results.json."""
     if seeds is None:
@@ -209,7 +254,9 @@ def triage_test(
         exe = build_test(design, test_name, variant, root, mdir)
         ex_dir = root / "examples" / design
 
-        results = [run_single_seed(exe, s, ex_dir) for s in seeds]
+        runs_logs = [run_seed_with_log(exe, s, ex_dir) for s in seeds]
+    results = [r for r, _ in runs_logs]
+    fail_log = next((log for r, log in runs_logs if r == "fail"), "")
 
     runs = len(results)
     failures = sum(1 for r in results if r == "fail")
@@ -223,6 +270,15 @@ def triage_test(
         "failures": failures,
     }
 
+    if explain:
+        ex = root / "examples" / design
+        files = {}
+        for f in (ex / variant / f"{design}.v", ex / f"{test_name}.v"):
+            if f.exists():
+                files[f.relative_to(root).as_posix()] = f.read_text(encoding="utf-8")
+        kwargs = {"complete_fn": complete_fn} if complete_fn is not None else {}
+        add_explanation(triage_entry, fail_log, files, explain_fn or _default_explain_fn(), **kwargs)
+
     if out_path:
         write_triage_section(out_path, [triage_entry], version)
 
@@ -235,6 +291,8 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--test", default=None, help="Specific testbench module/file name")
     p.add_argument("--variant", default="golden", choices=["golden", "buggy"], help="RTL variant to test")
     p.add_argument("--seeds", type=int, nargs="+", default=[1, 2, 3, 4, 5], help="Random seeds to evaluate")
+    p.add_argument("--explain", action="store_true",
+                   help="Add an optional plain-language suggestion (advice only; never changes the label)")
     p.add_argument("--out", type=Path, default=REPO_ROOT / "results" / "results.json", help="Path to results.json")
 
     args = p.parse_args(argv)
@@ -245,6 +303,7 @@ def main(argv: list[str] | None = None) -> int:
             variant=args.variant,
             seeds=args.seeds,
             out_path=args.out,
+            explain=args.explain,
         )
     except (RuntimeError, FileNotFoundError) as e:
         print(f"error: {e}", file=sys.stderr)

@@ -204,6 +204,21 @@ function simpleTable(headers, body) {
   return el("div", { cls: "tablewrap" }, el("table", {}, el("thead", {}, tr), tbody));
 }
 
+// The optional `explanation` is advice only. It is shown under its own "suggestion" label
+// and never changes the label, the counts or the health score.
+function triageMeaning(x) {
+  const box = el("div", { cls: "meaning" });
+  box.append(el("div", { text: x.label === "flaky" ? "Fails on some seeds only: depends on the seed." : "Fails on every seed: a real bug to fix." }));
+  const e = x.explanation;
+  if (e && typeof e.text === "string" && e.text.trim()) {
+    const s = el("div", { cls: "suggestion" }, el("span", { cls: "slabel", text: "suggestion" }), el("span", { text: e.text }));
+    const from = [e.source && `from ${e.source}`, e.note].filter(Boolean).join(". ");
+    if (from) s.append(el("div", { cls: "note", text: from }));
+    box.append(s);
+  }
+  return box;
+}
+
 function detailPanel(doc, d) {
   const panel = el("div", { cls: "panel" });
   const block = (title, node) => panel.append(el("section", {}, el("h3", { text: title }), node));
@@ -241,7 +256,7 @@ function detailPanel(doc, d) {
           el("code", { text: x.test }),
           el("span", { cls: "tag " + x.label, text: x.label }),
           x.runs == null ? "" : `${x.failures == null ? "?" : x.failures} of ${x.runs}`,
-          x.label === "flaky" ? "Fails on some seeds only: depends on the seed." : "Fails on every seed: a real bug to fix.",
+          triageMeaning(x),
         ]))
       : el("p", { cls: "empty", text: "No failing tests were labelled for this design." }));
   }
@@ -276,9 +291,97 @@ function designsSection(doc) {
   return sec;
 }
 
+/* ---------- fix log (JSON lines, one record per fix attempt) ---------- */
+
+const FIX_VERDICTS = {
+  verified: { cls: "verified", text: "verified", tip: "Lint clean and the testbench passes." },
+  progress: { cls: "progress", text: "progress", tip: "Kept: lint clean and no worse, but the testbench does not pass yet." },
+  rejected: { cls: "rejected", text: "rejected", tip: "The patch made things worse, so it was thrown away." },
+  nofix: { cls: "nofix", text: "no fix", tip: "No fix was proposed." },
+  no_llm: { cls: "nofix", text: "no LLM", tip: "No model was configured, so nothing was tried." },
+  invalid_patch: { cls: "rejected", text: "invalid patch", tip: "The reply was not a patch that applies." },
+  warning_not_present: { cls: "nofix", text: "warning gone", tip: "The warning was no longer reported, so nothing was done." },
+};
+let fixLog = null;
+
+function parseFixLog(text) {
+  const recs = [];
+  const bad = [];
+  text.split(/\r?\n/).forEach((line, i) => {
+    if (!line.trim()) return;
+    try {
+      const r = JSON.parse(line);
+      if (r && typeof r === "object" && !Array.isArray(r)) recs.push(r); else bad.push(i + 1);
+    } catch (e) { bad.push(i + 1); }
+  });
+  return { recs, bad };
+}
+
+// Files a unified diff touches, from its "+++ b/<path>" (or "--- a/<path>") lines.
+function changedFiles(diff) {
+  if (typeof diff !== "string") return [];
+  const set = new Set();
+  diff.split(/\r?\n/).forEach((l) => {
+    const m = l.match(/^(?:\+\+\+|---) (?:[ab]\/)?(\S+)/);
+    if (m && m[1] !== "/dev/null") set.add(m[1]);
+  });
+  return [...set];
+}
+
+function diffView(diff) {
+  const box = el("div", { cls: "diff" });
+  diff.split(/\r?\n/).forEach((l) => {
+    const cls = l.startsWith("+++") || l.startsWith("---") ? "meta" : l.startsWith("@@") ? "hunk" : l.startsWith("+") ? "add" : l.startsWith("-") ? "del" : "ctx";
+    box.append(el("div", { cls, text: l || " " }));
+  });
+  return box;
+}
+
+function folded(title, text) {
+  return el("details", { cls: "fold" }, el("summary", { text: title }), el("pre", { text }));
+}
+
+function fixLogSection(log) {
+  const sec = el("section");
+  sec.append(el("h2", { cls: "section-title", text: "Fix attempts (fix log)" }));
+  if (log.bad.length) sec.append(el("p", { cls: "note", text: `Skipped ${plural(log.bad.length, "line", "lines")} that were not JSON objects: ${log.bad.slice(0, 10).join(", ")}${log.bad.length > 10 ? ", ..." : ""}.` }));
+  if (!log.recs.length) {
+    sec.append(el("p", { cls: "empty", text: "The fix log has no attempts." }));
+    return sec;
+  }
+  const counts = {};
+  log.recs.forEach((r) => { counts[r.verdict] = (counts[r.verdict] || 0) + 1; });
+  sec.append(el("p", { cls: "detail", text: Object.entries(counts).map(([k, n]) => `${n} ${(FIX_VERDICTS[k] || { text: k || "unknown" }).text}`).join(", ") }));
+  const wrap = el("div");
+  log.recs.forEach((r) => {
+    const v = FIX_VERDICTS[r.verdict] || { cls: "nofix", text: String(r.verdict || "unknown"), tip: "Unknown verdict." };
+    const head = el("div", { cls: "head" },
+      el("span", { cls: "tag " + v.cls, text: v.text, attrs: { title: v.tip } }),
+      el("code", { text: r.rule || "?" }),
+      el("code", { text: `${r.file || "?"}${r.line == null ? "" : ":" + r.line}` }));
+    if (r.tb_before || r.tb_after) head.append(el("span", { text: `testbench ${r.tb_before || "?"} → ${r.tb_after || "?"}` }));
+    if (r.tries != null) head.append(el("span", { text: plural(r.tries, "try", "tries") }));
+    if (r.model) head.append(el("span", { cls: "muted", text: r.model }));
+    if (r.ts) head.append(el("span", { cls: "muted", text: r.ts }));
+    const card = el("div", { cls: "fix" }, head);
+    if (r.note) card.append(el("p", { cls: "note", text: r.note }));
+    const files = changedFiles(r.diff);
+    card.append(el("p", {}, lbl("Changed files:"), document.createTextNode(files.length ? files.join(", ") : "none")));
+    if (typeof r.diff === "string" && r.diff.trim()) card.append(diffView(r.diff));
+    if (typeof r.reply === "string" && r.reply) card.append(folded("Model reply", r.reply));
+    if (typeof r.system === "string" && r.system) card.append(folded("System prompt", r.system));
+    if (typeof r.user === "string" && r.user) card.append(folded("User prompt", r.user));
+    wrap.append(card);
+  });
+  sec.append(wrap);
+  return sec;
+}
+
 /* ---------- page ---------- */
 
 function render(doc, sourceNote) {
+  currentDoc = doc;
+  currentNote = sourceNote;
   app.replaceChildren();
   metaEl.textContent = "";
   if (!doc || typeof doc !== "object" || typeof doc.schema_version !== "number") {
@@ -294,7 +397,11 @@ function render(doc, sourceNote) {
     scoreBlock(doc)));
   app.append(pipeline(doc));
   app.append(designsSection(doc));
+  if (fixLog) app.append(fixLogSection(fixLog));
 }
+
+let currentDoc = null;
+let currentNote = "";
 
 async function loadFrom(path) {
   const res = await fetch(path, { cache: "no-store" });
@@ -317,7 +424,19 @@ async function loadDefault() {
   }
 }
 
+function loadFixLog(file) {
+  const reader = new FileReader();
+  reader.onload = () => {
+    fixLog = parseFixLog(String(reader.result));
+    if (currentDoc) render(currentDoc, currentNote);
+    else { app.replaceChildren(fixLogSection(fixLog)); }
+    showBanner(`Loaded fix log ${file.name}: ${plural(fixLog.recs.length, "attempt", "attempts")}.`, false);
+  };
+  reader.readAsText(file);
+}
+
 function loadFile(file) {
+  if (/\.jsonl$/i.test(file.name)) return loadFixLog(file);
   const reader = new FileReader();
   reader.onload = () => {
     try {
@@ -332,6 +451,7 @@ function loadFile(file) {
 }
 
 document.getElementById("file").addEventListener("change", (e) => e.target.files[0] && loadFile(e.target.files[0]));
+document.getElementById("fixlog").addEventListener("change", (e) => e.target.files[0] && loadFixLog(e.target.files[0]));
 document.getElementById("example").addEventListener("click", async () => {
   try {
     render(await loadFrom(EXAMPLE_PATH), "example data");

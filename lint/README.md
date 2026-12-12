@@ -70,3 +70,23 @@ python3 -m pytest lint
 ```
 
 `test_lint.py` checks detection counts. `test_results_section.py` checks the schema format, that other sections are preserved, and that a corrupt file is rejected.
+
+## Whole-project lint
+
+`lint/project.py` lints every design file of a project in one Verilator run, so
+cross-file warnings (missing pins, width mismatches across instances) are reported.
+
+```python
+from lint.project import lint_project, lint_fn
+
+files = {"rtl/top.v": top_text, "rtl/sub.v": sub_text, "inc/defs.vh": defs_text}
+lint_project({"files": files, "top": "top", "include_dirs": ["inc"], "defines": {"WIDTH": "8"}})
+# -> [{"rule", "file", "line", "severity", "message"}, ...]
+lint_fn(files, top="top", include_dirs=["inc"])
+# -> [("WIDTHTRUNC", "rtl/sub.v", 3), ...]
+```
+
+The texts are written to a temporary folder under their keys, so the files on disk are
+never touched, and `file` in every result is exactly a key of `files`. Diagnostics for a
+file outside `files` get `file: None` and are left out of `lint_fn`. Syntax errors
+without a rule name are reported as rule `ERROR`.

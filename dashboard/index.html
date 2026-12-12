@@ -22,6 +22,10 @@
           Open results.json
           <input id="file" type="file" accept=".json,application/json" hidden>
         </label>
+        <label class="btn">
+          Open fix log (.jsonl)
+          <input id="fixlog" type="file" accept=".jsonl,.json,application/json" hidden>
+        </label>
         <button id="example" class="btn" type="button">Load example data</button>
       </div>
     </header>
@@ -30,7 +34,7 @@
 
     <main id="app"></main>
 
-    <footer class="foot">Reads <code>results/results.json</code>. You can also drop a file anywhere on this page.</footer>
+    <footer class="foot">Reads <code>results/results.json</code>. You can also drop a file anywhere on this page (a <code>.jsonl</code> file is read as the fix log).</footer>
   </div>
   <script src="app.js"></script>
 </body>
