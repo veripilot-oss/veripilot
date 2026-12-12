@@ -13,6 +13,8 @@ Each design has:
 - **Functional (`category: functional`)**: Only the testbench catches them (e.g. off-by-one baud/full logic, wrong shift direction, inverted submodule enable). The LLM lint fixer does not handle these.
 - **Multi-file (`multi_file: true`)**: Bugs that require changing 2+ `.v` files together.
 
+> **Note:** `lint_project` lints `<design>.v` with the design's `golden/` directory on the include path, which resolves submodules automatically as long as each module's filename matches its module name.
+
 ## Reproduce in a fresh clone
 
 1. **Verify a golden design**:

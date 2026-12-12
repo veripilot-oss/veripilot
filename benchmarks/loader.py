@@ -9,6 +9,8 @@ from pathlib import Path
 
 import yaml
 
+from lint.linter import _get_verilator_base_cmd
+
 BENCHMARKS_DIR = Path(__file__).resolve().parent
 MANIFEST_PATH = BENCHMARKS_DIR / "manifest.yaml"
 _DIAG_RE = re.compile(
@@ -67,7 +69,7 @@ def lint_project(project: dict[str, str], design: str) -> list[tuple[str, str, i
 
         gdir = tmp_path / "benchmarks" / design / "golden"
         res = subprocess.run(
-            ["verilator", "--lint-only", "-Wall", f"-I{gdir}", str(gdir / f"{design}.v")],
+            _get_verilator_base_cmd() + ["--lint-only", "-Wall", f"-I{gdir}", str(gdir / f"{design}.v")],
             capture_output=True,
             text=True,
         )
@@ -97,8 +99,8 @@ def run_project_testbench(project: dict[str, str], design: str, timeout: int = 6
         mdir = tmp_path / "obj_dir"
         top = f"tb_{design}"
         bld = subprocess.run(
-            [
-                "verilator", "--binary", "--timing", "-Wno-fatal",
+            _get_verilator_base_cmd() + [
+                "--binary", "--timing", "-Wno-fatal",
                 "--top-module", top, "--Mdir", str(mdir),
                 f"-I{gdir}", str(gdir / f"{design}.v"), str(tb_src),
             ],
@@ -107,10 +109,14 @@ def run_project_testbench(project: dict[str, str], design: str, timeout: int = 6
         )
         if bld.returncode != 0:
             return "NOT BUILDABLE"
+        exe = mdir / f"V{top}"
+        if not exe.exists():
+            exe = exe.with_suffix(".exe")
         try:
-            sim = subprocess.run([str(mdir / f"V{top}")], capture_output=True, text=True, timeout=timeout)
+            sim = subprocess.run([str(exe)], capture_output=True, text=True, timeout=timeout)
         except subprocess.TimeoutExpired:
             return "TIMEOUT"
         out = sim.stdout + sim.stderr
         ok = sim.returncode == 0 and re.search(r"^PASS\b", out, re.M) and "FAIL" not in out
         return "PASS" if ok else "FAIL"
+
