@@ -44,7 +44,7 @@ def load_benchmark(design: str, bug_id: str | None = None) -> dict[str, str]:
                 raise KeyError(f"Unknown bug_id {bug_id!r} for design {design!r}")
             patch_path = repo_root / bug["patch"]
             res = subprocess.run(
-                ["git", "apply", str(patch_path)],
+                ["git", "apply", "--ignore-whitespace", str(patch_path)],
                 cwd=tmp_path,
                 capture_output=True,
                 text=True,
