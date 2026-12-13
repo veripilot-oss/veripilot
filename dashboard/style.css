@@ -214,3 +214,4 @@ th { color: var(--muted); font-weight: 600; white-space: nowrap; }
 .fold { margin-top: 6px; }
 .fold summary { cursor: pointer; font-size: 0.9em; }
 .fold pre { white-space: pre-wrap; max-height: 320px; overflow: auto; font-size: 0.85em; }
+.flabel { color: var(--muted); font-weight: 600; }

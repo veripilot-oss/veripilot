@@ -359,14 +359,16 @@ function fixLogSection(log) {
       el("span", { cls: "tag " + v.cls, text: v.text, attrs: { title: v.tip } }),
       el("code", { text: r.rule || "?" }),
       el("code", { text: `${r.file || "?"}${r.line == null ? "" : ":" + r.line}` }));
-    if (r.tb_before || r.tb_after) head.append(el("span", { text: `testbench ${r.tb_before || "?"} → ${r.tb_after || "?"}` }));
+    if (r.tb_before && r.tb_after) head.append(el("span", { text: `testbench ${r.tb_before} → ${r.tb_after}` }));
+    else if (r.tb_before) head.append(el("span", { text: `testbench ${r.tb_before} (not rerun)` }));
     if (r.tries != null) head.append(el("span", { text: plural(r.tries, "try", "tries") }));
     if (r.model) head.append(el("span", { cls: "muted", text: r.model }));
     if (r.ts) head.append(el("span", { cls: "muted", text: r.ts }));
     const card = el("div", { cls: "fix" }, head);
     if (r.note) card.append(el("p", { cls: "note", text: r.note }));
     const files = changedFiles(r.diff);
-    card.append(el("p", {}, lbl("Changed files:"), document.createTextNode(files.length ? files.join(", ") : "none")));
+    const kept = r.verdict === "verified" || r.verdict === "progress";
+    card.append(el("p", { cls: "files" }, el("span", { cls: "flabel", text: kept ? "Changed files: " : "Files in the diff (not kept): " }), document.createTextNode(files.length ? files.join(", ") : "none")));
     if (typeof r.diff === "string" && r.diff.trim()) card.append(diffView(r.diff));
     if (typeof r.reply === "string" && r.reply) card.append(folded("Model reply", r.reply));
     if (typeof r.system === "string" && r.system) card.append(folded("System prompt", r.system));
