@@ -36,7 +36,7 @@ def load_benchmark(design: str, bug_id: str | None = None) -> dict[str, str]:
         for rel in entry["files"]:
             dst = tmp_path / rel
             dst.parent.mkdir(parents=True, exist_ok=True)
-            dst.write_text((repo_root / rel).read_text(encoding="utf-8"), encoding="utf-8")
+            dst.write_text((repo_root / rel).read_text(encoding="utf-8"), encoding="utf-8", newline="\n")
 
         if bug_id is not None:
             bug = next((b for b in entry["bugs"] if b["bug_id"] == bug_id), None)
@@ -44,7 +44,7 @@ def load_benchmark(design: str, bug_id: str | None = None) -> dict[str, str]:
                 raise KeyError(f"Unknown bug_id {bug_id!r} for design {design!r}")
             patch_path = repo_root / bug["patch"]
             res = subprocess.run(
-                ["git", "apply", str(patch_path)],
+                ["git", "apply", "--ignore-whitespace", str(patch_path)],
                 cwd=tmp_path,
                 capture_output=True,
                 text=True,
@@ -65,7 +65,7 @@ def lint_project(project: dict[str, str], design: str) -> list[tuple[str, str, i
         for rel, text in project.items():
             dst = tmp_path / rel
             dst.parent.mkdir(parents=True, exist_ok=True)
-            dst.write_text(text, encoding="utf-8")
+            dst.write_text(text, encoding="utf-8", newline="\n")
 
         gdir = tmp_path / "benchmarks" / design / "golden"
         res = subprocess.run(
@@ -93,7 +93,7 @@ def run_project_testbench(project: dict[str, str], design: str, timeout: int = 6
         for rel, text in project.items():
             dst = tmp_path / rel
             dst.parent.mkdir(parents=True, exist_ok=True)
-            dst.write_text(text, encoding="utf-8")
+            dst.write_text(text, encoding="utf-8", newline="\n")
 
         gdir = tmp_path / "benchmarks" / design / "golden"
         mdir = tmp_path / "obj_dir"
