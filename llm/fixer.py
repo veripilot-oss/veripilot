@@ -117,35 +117,37 @@ def fix_warning(
                         **record})
         return att
 
-    before = _counts(lint_fn(files))
+    warnings = list(lint_fn(files))
+    before = _counts(warnings)
     if before[target] == 0:
         base.verdict, base.note = NOT_PRESENT, f"No {rule} warning in {wfile} to fix."
         return done(base, {})
     tb0 = tb_before if tb_before is not None else test_fn(files)
     base.tb_before = tb0
 
-    others = sorted({l for r, f, l in lint_fn(files) if (r, f) == target and l != line})
+    others = sorted({l for r, f, l in warnings if (r, f) == target and l != line})
     ctx = context.build_context(wfile, line, files, budget_tokens)
     system, user = prompts.build_fix_prompt({**warning, "other_lines": others}, files, rendered=ctx)
-    extra = ""
+    extra, sent = "", user  # sent: the prompt of the latest model call
     reply = diff = None
     for attempt_no in range(1, max(1, max_tries) + 1):
         base.tries = attempt_no
-        reply = complete_fn(user + extra, system=system)
+        sent = user + extra
+        reply = complete_fn(sent, system=system)
         if reply is None:
             base.verdict, base.note = NO_LLM, "No reply from the model (no key, network error or timeout)."
-            return done(base, {"system": system, "user": user + extra})
+            return done(base, {"system": system, "user": sent})
         diff = patch.extract_diff(reply)
         if diff is None:
             base.verdict, base.note = NOFIX, "The model did not propose a diff."
-            return done(base, {"system": system, "user": user + extra, "reply": reply})
+            return done(base, {"system": system, "user": sent, "reply": reply})
         res = patch.apply_patch(diff, files, allowed, hint_line=line)
         if res.ok:
             break
         base.verdict, base.note, base.diff = BAD_PATCH, f"The diff was rejected: {res.error}.", diff
         extra = f"\n\nYour previous diff was rejected: {res.error}. Reply with a corrected unified diff only."
     else:
-        return done(base, {"system": system, "user": user + extra, "reply": reply, "diff": diff})
+        return done(base, {"system": system, "user": sent, "reply": reply, "diff": diff})
 
     new_files = {**files, **res.files}
     after = _counts(lint_fn(new_files))
@@ -157,7 +159,7 @@ def fix_warning(
     if base.kept:
         base.files = new_files
         base.changed_files = sorted(res.files)
-    return done(base, {"system": system, "user": user, "reply": reply, "diff": diff})
+    return done(base, {"system": system, "user": sent, "reply": reply, "diff": diff})
 
 
 def fix_all(

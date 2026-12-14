@@ -176,3 +176,22 @@ def test_bad_numbered_diff_returns_the_original_error():
     diff = "--- a/rtl/top.v\n+++ b/rtl/top.v\n@@\n 2| nothing like this\n-3| nor this\n+3| x\n"
     res = patch.apply_patch(diff, NUM_FILES, ["rtl/top.v"])
     assert not res.ok and "match" in res.error
+
+
+def test_removed_line_starting_with_two_dashes_is_not_a_file_header():
+    from llm import patch
+
+    diff = "--- a/a.v\n+++ b/a.v\n@@ -1,3 +1,2 @@\n x\n--- old note\n y\n"
+    res = patch.apply_patch(diff, {"a.v": "x\n-- old note\ny\n"}, ["a.v"])
+    assert res.ok, res.error
+    assert res.files["a.v"] == "x\ny\n"
+
+
+def test_second_file_header_after_a_hunk_is_still_found():
+    from llm import patch
+
+    diff = ("--- a/a.v\n+++ b/a.v\n@@ -1 +1 @@\n-x\n+X\n"
+            "--- a/b.v\n+++ b/b.v\n@@ -1 +1 @@\n-y\n+Y\n")
+    res = patch.apply_patch(diff, {"a.v": "x\n", "b.v": "y\n"}, ["a.v", "b.v"])
+    assert res.ok, res.error
+    assert res.files == {"a.v": "X\n", "b.v": "Y\n"}

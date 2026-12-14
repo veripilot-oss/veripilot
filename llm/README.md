@@ -35,7 +35,7 @@ test_fn(files)  -> "PASS" | "FAIL" | "TIMEOUT" | "NOT BUILDABLE"
 ## Settings
 
 `VERIPILOT_LLM_API_KEY`, `VERIPILOT_LLM_BASE_URL`, `VERIPILOT_LLM_MODEL`, `VERIPILOT_LLM_CACHE_DIR`,
-`VERIPILOT_LLM_NO_CACHE=1`. A local `.env` is read and never committed. Without a key the loop
+`VERIPILOT_LLM_NO_CACHE=1`. A `.env` file (UTF-8) in the directory you run from is read, never overrides variables already set, and is git-ignored. Without a key the loop
 returns `no_llm` and nothing changes.
 
 ## Limits
@@ -57,5 +57,5 @@ export.write_patch(files, final, "results/llm_fixes.patch")   # None if nothing 
 ```
 
 - `combined_patch(original, final)` returns one unified diff (`a/<path>`, `b/<path>`) over every changed file. `git apply` and `patch -p1` accept it. Line endings are kept.
-- `apply_to_dir(original, final, root)` writes the repaired files directly. It is opt in, all or nothing, rejects paths outside `root`, and refuses if a file on disk no longer matches `original`.
+- `apply_to_dir(original, final, root)` writes the repaired files directly. It is opt in, checks every file before writing any, rejects paths outside `root`, and refuses if a file on disk no longer matches `original`.
 - Only fixes the simulator gate kept are in `final`; rejected and invalid patches are not.

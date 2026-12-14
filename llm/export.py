@@ -60,10 +60,11 @@ def _safe_target(root: Path, key: str) -> Path:
 
 
 def apply_to_dir(original: Mapping[str, str], final: Mapping[str, str], root) -> Dict[str, str]:
-    """Write the repaired files under `root`. All-or-nothing.
+    """Write the repaired files under `root`. Checks every file before writing any.
 
     Refuses (ValueError) if any changed file is missing on disk or no longer matches the
-    original text, so a fix is never written over someone's newer edits. Returns
+    original text, so a fix is never written over someone's newer edits. A write that
+    fails part way (disk full, permissions) can still leave earlier files changed. Returns
     {path: "written"} for the files written.
     """
     root = Path(root)

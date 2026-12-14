@@ -81,8 +81,10 @@ def parse_diff(diff: str) -> List[FilePatch]:
     cur: Optional[FilePatch] = None
     hunk: Optional[Hunk] = None
     pending_old: Optional[str] = None
-    for line in diff.splitlines():
-        if line.startswith("--- "):
+    lines = diff.splitlines()
+    for i, line in enumerate(lines):
+        # inside a hunk, "--- x" is the removal of a "-- x" line unless a "+++ " header follows
+        if line.startswith("--- ") and (hunk is None or lines[i + 1:i + 2][:1] and lines[i + 1].startswith("+++ ")):
             pending_old = line[4:]
             hunk = None
             continue

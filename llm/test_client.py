@@ -7,6 +7,8 @@ import json
 import urllib.error
 from unittest.mock import MagicMock, patch
 
+import pytest
+
 from llm import client
 
 FAKE_KEY = "test-key-not-real"
@@ -160,3 +162,21 @@ def test_retry_after_header_is_honoured_and_capped(monkeypatch):
     with patch("urllib.request.urlopen", side_effect=[http(429, "13"), http(429, "500"), _reply("ok")]):
         assert client.complete("q", sleep=delays.append) == "ok"
     assert delays == [14.0, client.MAX_WAIT]
+
+
+@pytest.mark.parametrize("encoding", ["utf-8", "utf-8-sig"])
+def test_complete_reads_key_from_dotenv(monkeypatch, tmp_path, encoding):
+    # set then delete, so monkeypatch removes what load_dotenv puts in os.environ
+    monkeypatch.setenv("VERIPILOT_LLM_API_KEY", "x")
+    monkeypatch.delenv("VERIPILOT_LLM_API_KEY")
+    (tmp_path / ".env").write_text(f"VERIPILOT_LLM_API_KEY={FAKE_KEY}\n", encoding=encoding)
+    with patch("urllib.request.urlopen", return_value=_reply("ok")) as m:
+        assert client.complete("q") == "ok"
+    assert m.call_args[0][0].get_header("Authorization") == "Bearer " + FAKE_KEY
+
+
+def test_unreadable_dotenv_returns_none(tmp_path):
+    (tmp_path / ".env").write_text("VERIPILOT_LLM_API_KEY=k\n", encoding="utf-16")
+    with patch("urllib.request.urlopen") as m:
+        assert client.complete("q") is None
+        m.assert_not_called()

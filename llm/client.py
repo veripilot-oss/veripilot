@@ -15,8 +15,8 @@ OpenRouter, a local Ollama server). Environment:
     VERIPILOT_LLM_CACHE_DIR  default .veripilot_cache/llm
     VERIPILOT_LLM_NO_CACHE   set to 1 to disable the cache
 
-A local .env file (KEY=value lines) is read if present and never overrides
-variables already set. Only successful replies are cached. The cache key
+A .env file (KEY=value lines, UTF-8) in the current directory is read if present
+and never overrides variables already set. Only successful replies are cached. The cache key
 covers base URL, model, system text, prompt and token limit, and never the
 API key. The key is never logged, printed or stored.
 
@@ -41,13 +41,14 @@ MAX_TOKENS = 1500
 MAX_WAIT = 30.0  # longest single wait for a Retry-After header, seconds
 _LOCAL_PREFIXES = ("http://localhost", "http://127.0.0.1")
 _RETRY_STATUS = {408, 429, 500, 502, 503, 504}
+DOTENV_PATH = ".env"  # looked up in the current directory
 
 
 def load_dotenv(path: str = ".env") -> None:
     """Read KEY=value lines from path into os.environ without overriding."""
     try:
-        text = Path(path).read_text(encoding="utf-8")
-    except OSError:
+        text = Path(path).read_text(encoding="utf-8-sig")  # Windows editors may add a BOM
+    except (OSError, UnicodeError):
         return
     for line in text.splitlines():
         line = line.strip()
@@ -72,6 +73,7 @@ def _text_of(reply) -> Optional[str]:
 
 
 def _settings():
+    load_dotenv(DOTENV_PATH)
     base = os.environ.get("VERIPILOT_LLM_BASE_URL", "").strip().rstrip("/") or DEFAULT_BASE_URL
     model = os.environ.get("VERIPILOT_LLM_MODEL", "").strip() or DEFAULT_MODEL
     key = os.environ.get("VERIPILOT_LLM_API_KEY", "").strip()
