@@ -385,3 +385,144 @@ def test_multifile_project_with_pkg_include_and_define_end_to_end(tmp_path):
     assert got_fail == "FAIL", (
         f"expected FAIL, got {got_fail!r}; build output:\n{runner.get_last_build_error()}"
     )
+
+
+def _make_uart_manifest_fixture(root: Path) -> Path:
+    """Create a multi-file UART fixture matching core/test_project.py with veripilot.toml."""
+    (root / "rtl").mkdir(parents=True, exist_ok=True)
+    (root / "inc").mkdir(parents=True, exist_ok=True)
+    (root / "tb").mkdir(parents=True, exist_ok=True)
+    (root / "rtl" / "uart_pkg.sv").write_text(
+        "package uart_pkg;\n  localparam BAUD_DIV = 4;\nendpackage\n",
+        encoding="utf-8",
+        newline="\n",
+    )
+    (root / "rtl" / "uart_tx.sv").write_text(
+        '`include "defs.vh"\n'
+        "module uart_tx(input clk, input rst, output reg [`W-1:0] q);\n"
+        "  always @(posedge clk) if (rst) q <= 0; else q <= q + uart_pkg::BAUD_DIV;\n"
+        "endmodule\n",
+        encoding="utf-8",
+        newline="\n",
+    )
+    (root / "rtl" / "uart_top.sv").write_text(
+        '`include "defs.vh"\n'
+        "module uart_top(input clk, input rst, output [`W-1:0] q);\n"
+        "  uart_tx u(.clk(clk), .rst(rst), .q(q));\n"
+        "endmodule\n",
+        encoding="utf-8",
+        newline="\n",
+    )
+    (root / "inc" / "defs.vh").write_text("`define W 8\n", encoding="utf-8", newline="\n")
+    (root / "tb" / "tb_uart.sv").write_text(
+        '`include "defs.vh"\n'
+        "module tb_uart;\n"
+        "  reg clk=0, rst=1; wire [`W-1:0] q;\n"
+        "  uart_top d(.clk(clk), .rst(rst), .q(q));\n"
+        "  always #5 clk = ~clk;\n"
+        "  initial begin\n"
+        "    #12 rst=0; #100;\n"
+        '    if (q != 0) $display("PASS"); else $display("FAIL");\n'
+        "    $finish;\n"
+        "  end\n"
+        "endmodule\n",
+        encoding="utf-8",
+        newline="\n",
+    )
+    (root / "veripilot.toml").write_text(
+        'name = "uart"\n'
+        'top = "uart_top"\n'
+        'sources = ["rtl/uart_top.sv", "rtl/uart_tx.sv", "rtl/uart_pkg.sv"]\n'
+        'include_dirs = ["inc"]\n'
+        'testbench = ["tb/tb_uart.sv"]\n\n'
+        "[defines]\n"
+        "SIM = true\n"
+        "DEPTH = 4\n",
+        encoding="utf-8",
+        newline="\n",
+    )
+    return root
+
+
+def test_build_uses_load_project_and_written_build_args(tmp_path, monkeypatch):
+    from lint.linter import _get_verilator_base_cmd
+
+    seen = []
+
+    def fake_run(cmd, cwd=None, capture_output=None, text=None, timeout=None):
+        seen.append((list(cmd), Path(cwd)))
+        return subprocess.CompletedProcess(cmd, 0, "", "")
+
+    monkeypatch.setattr(runner.subprocess, "run", fake_run)
+    mdir = tmp_path / "obj_dir"
+    exe = runner.build("fifo", runner.REPO_ROOT, mdir)
+    assert exe.name.startswith("Vtb_fifo")
+    assert len(seen) == 1
+    cmd, cwd = seen[0]
+    base = list(_get_verilator_base_cmd())
+    assert cmd[:len(base)] == base
+    assert "--top-module" in cmd and cmd[cmd.index("--top-module") + 1] == "tb_fifo"
+    assert "examples/fifo/golden/fifo.v" in cmd and "examples/fifo/tb_fifo.v" in cmd
+    assert (cwd / "examples/fifo/golden/fifo.v").as_posix().endswith("examples/fifo/golden/fifo.v")
+
+
+def test_run_project_with_core_load_project_uart_manifest(tmp_path, monkeypatch):
+    from core import load_project
+
+    uart_dir = _make_uart_manifest_fixture(tmp_path / "uart")
+    monkeypatch.setattr(runner, "verilator_version", lambda: runner.REQUIRED_VERILATOR)
+
+    seen_cmds = []
+    mdirs = []
+
+    def fake_run(cmd, cwd=None, capture_output=None, text=None, timeout=None):
+        seen_cmds.append(list(cmd))
+        if "--binary" in cmd:
+            mdir = Path(cmd[cmd.index("--Mdir") + 1])
+            mdirs.append(mdir)
+            return subprocess.CompletedProcess(cmd, 0, "", "")
+        return subprocess.CompletedProcess(cmd, 0, "PASS\n", "")
+
+    monkeypatch.setattr(runner.subprocess, "run", fake_run)
+
+    proj = load_project(uart_dir)
+    out_file = tmp_path / "results.json"
+    rows = runner.run_project(proj, seeds=[1, 2], out_path=out_file, use_cache=False)
+
+    assert [(r["design"], r["test"], r["seed"], r["status"]) for r in rows] == [
+        ("uart", "tb_uart", 1, "pass"),
+        ("uart", "tb_uart", 2, "pass"),
+    ]
+    doc = json.loads(out_file.read_text(encoding="utf-8"))
+    assert validate(doc) == []
+
+    build_cmd = seen_cmds[0]
+    assert "-Iinc" in build_cmd
+    assert "+define+SIM" in build_cmd and "+define+DEPTH=4" in build_cmd
+    assert build_cmd[build_cmd.index("--top-module") + 1] == "tb_uart"
+    # Written.build_args preserves compile order (uart_pkg moved before uart_tx) and ends with testbench
+    assert build_cmd[-4:] == ["rtl/uart_top.sv", "rtl/uart_pkg.sv", "rtl/uart_tx.sv", "tb/tb_uart.sv"]
+    assert all(not m.exists() for m in mdirs)
+
+    # Passing manifest directory directly to run_one_seed and CLI main() also uses load_project
+    assert runner.run_one_seed(uart_dir, seed=3, use_cache=False) == "PASS"
+    assert runner.main([str(uart_dir), "--seeds", "4", "--out", str(out_file)]) == 0
+
+
+@pytest.mark.skipif(not _verilator_ok(), reason="Verilator 5.034 not available")
+def test_core_load_project_fifo_and_uart_end_to_end(tmp_path):
+    from core import load_project
+
+    uart_dir = _make_uart_manifest_fixture(tmp_path / "uart")
+    uart_proj = load_project(uart_dir)
+    out = tmp_path / "results.json"
+
+    uart_rows = runner.run_project(uart_proj, seeds=[1, 2], out_path=out, use_cache=False)
+    assert [(r["design"], r["test"], r["status"]) for r in uart_rows] == [
+        ("uart", "tb_uart", "pass"),
+        ("uart", "tb_uart", "pass"),
+    ]
+
+    fifo_proj = load_project(runner.REPO_ROOT / "examples" / "fifo", variant="golden")
+    assert runner.run_one_seed(fifo_proj, seed=1, use_cache=False) == "PASS"
+    assert validate(json.loads(out.read_text(encoding="utf-8"))) == []

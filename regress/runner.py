@@ -66,6 +66,12 @@ def _get_build_lock(key: str) -> threading.Lock:
 
 def _tool_cmd(name: str) -> list[str]:
     """Resolve a Verilator tool. On native Windows the scripts are Perl files."""
+    if name == "verilator":
+        try:
+            from lint.linter import _get_verilator_base_cmd
+            return list(_get_verilator_base_cmd())
+        except ImportError:
+            pass
     found = shutil.which(name)
     if found and found.endswith((".exe", ".bat", ".cmd")):
         return [found]
@@ -374,6 +380,116 @@ def _compile_or_fetch_exe(
         return _compile()
 
 
+def _try_load_core_project(path: Path, variant: str = "golden", testbench: str | None = None):
+    """Return a core.Project when path is a veripilot.toml, manifest dir, or example dir; else None."""
+    try:
+        from core.project import MANIFEST_NAME, load_project
+    except ImportError:
+        return None
+    p = Path(path)
+    if p.is_file() and p.name == MANIFEST_NAME:
+        return load_project(p, variant=variant, testbench=testbench)
+    if p.is_dir() and (p / MANIFEST_NAME).is_file():
+        return load_project(p, variant=variant, testbench=testbench)
+    if p.is_dir() and (p / variant / f"{p.name}.v").is_file():
+        return load_project(p, variant=variant, testbench=testbench)
+    return None
+
+
+def _build_flags_from_written(written: Any, mdir: Path, extra_verilator_flags: Sequence[str] = ()) -> list[str]:
+    """Convert Written.build_args(mdir) to Verilator flags, putting quoted/spaced defines into a -f .vc file."""
+    raw_args = list(written.build_args(mdir))
+    n_prefix = 2  # "--binary", "--timing"
+    args = raw_args[:n_prefix] + list(extra_verilator_flags)
+    file_defines: list[str] = []
+    for flag in raw_args[n_prefix:]:
+        if str(flag).startswith("+define+") and any(ch in str(flag) for ch in ("'", '"', " ", "\t")):
+            file_defines.append(str(flag))
+        else:
+            args.append(str(flag))
+    if file_defines:
+        mdir.mkdir(parents=True, exist_ok=True)
+        vc_file = mdir / "defines.vc"
+        vc_file.write_text("\n".join(file_defines) + "\n", encoding="utf-8", newline="\n")
+        args = args[:n_prefix + len(extra_verilator_flags)] + ["-f", str(vc_file)] + args[n_prefix + len(extra_verilator_flags):]
+    return args
+
+
+def _compile_or_fetch_written_exe(
+    *,
+    proj: Any,
+    use_cache: bool,
+    cache_dir: Path,
+    extra_verilator_flags: Sequence[str] = (),
+) -> tuple[Path | None, Path | None, Path, tempfile.TemporaryDirectory | None]:
+    """Stage a core.Project via Project.write_to and build via Written.build_args (with build cache)."""
+    stage_tmp = tempfile.TemporaryDirectory(prefix="veripilot_stage_")
+    work = Path(stage_tmp.name)
+    written = proj.write_to(work)
+    verilator_cmd = _tool_cmd("verilator")
+    file_hashes = {k: hashlib.sha256(txt.encode("utf-8")).hexdigest() for k, txt in proj.files.items()}
+    norm_defines = _normalize_defines(written.defines)
+    ordered_all = list(written.sources) + list(written.testbench)
+    cache_key = _compute_build_hash(
+        verilator_cmd,
+        ordered_all,
+        list(written.include_dirs),
+        norm_defines,
+        written.testbench_top,
+        file_hashes,
+    )
+    entry_dir = cache_dir / cache_key
+
+    def _compile() -> tuple[Path | None, Path | None]:
+        mdir = Path(tempfile.mkdtemp(prefix="veripilot_obj_"))
+        cmd = verilator_cmd + _build_flags_from_written(written, mdir, extra_verilator_flags)
+        _set_last_build_error("")
+        res = subprocess.run(cmd, cwd=written.dir, capture_output=True, text=True)
+        if res.returncode != 0:
+            err_text = (res.stderr or "") + ("\n" + res.stdout if res.stdout else "")
+            _set_last_build_error(err_text.strip())
+            shutil.rmtree(mdir, ignore_errors=True)
+            return None, None
+
+        expected = written.exe(mdir)
+        exe = expected if expected.exists() else _find_built_exe(mdir, written.testbench_top, ordered_all)
+        if use_cache and exe.is_file():
+            entry_dir.mkdir(parents=True, exist_ok=True)
+            cached_exe = entry_dir / exe.name
+            tmp_exe = entry_dir / f"{exe.name}.{os.getpid()}.{threading.get_ident()}.tmp"
+            shutil.copy2(exe, tmp_exe)
+            os.replace(tmp_exe, cached_exe)
+            shutil.rmtree(mdir, ignore_errors=True)
+            _prune_cache(cache_dir)
+            return cached_exe, None
+
+        return exe, mdir
+
+    if not use_cache:
+        exe, mdir = _compile()
+    else:
+        lock = _get_build_lock(cache_key)
+        with lock:
+            if entry_dir.is_dir():
+                cached = sorted(p for p in entry_dir.iterdir() if p.is_file() and not p.name.endswith(".tmp"))
+                if cached:
+                    _set_last_build_error("")
+                    try:
+                        os.utime(entry_dir, None)
+                    except OSError:
+                        pass
+                    exe, mdir = cached[0], None
+                else:
+                    exe, mdir = _compile()
+            else:
+                exe, mdir = _compile()
+
+    if exe is None:
+        stage_tmp.cleanup()
+        return None, None, work, None
+    return exe, mdir, written.dir, stage_tmp
+
+
 def _prepare_spec(
     design_files: Any,
     testbench_files: Any = None,
@@ -382,9 +498,30 @@ def _prepare_spec(
     top: str | None = None,
     sources: Sequence[str] | None = None,
 ) -> dict[str, Any]:
-    """Normalize directory, file list, dict[str, str], or Project object into build inputs."""
+    """Normalize directory, veripilot.toml, file list, dict[str, str], or Project object into build inputs."""
+    if isinstance(design_files, (str, Path)):
+        loaded = _try_load_core_project(Path(design_files), variant="buggy")
+        if loaded is not None:
+            design_files = loaded
+
     if _is_project_obj(design_files):
         proj = design_files
+        if (
+            callable(getattr(proj, "write_to", None))
+            and testbench_files is None
+            and not include_dirs
+            and defines is None
+            and top is None
+            and sources is None
+        ):
+            return {
+                "mode": "core_project",
+                "project": proj,
+                "sources": list(proj.sources) + list(proj.testbench),
+                "include_dirs": list(proj.include_dirs),
+                "defines": dict(proj.defines),
+                "top": proj.testbench_top or proj.top,
+            }
         files_val = _proj_get(proj, "files")
         sim_top = _proj_get(proj, "testbench_top")
         if sim_top is None:
@@ -607,6 +744,14 @@ def _prepare_and_build(
     extra_verilator_flags: Sequence[str] = (),
 ) -> tuple[Path | None, Path | None, Path, tempfile.TemporaryDirectory | None]:
     """Compile or retrieve cached binary. Returns (exe, mdir_to_clean, run_cwd, stage_tmp)."""
+    if spec["mode"] == "core_project":
+        return _compile_or_fetch_written_exe(
+            proj=spec["project"],
+            use_cache=use_cache,
+            cache_dir=cache_dir,
+            extra_verilator_flags=extra_verilator_flags,
+        )
+
     if spec["mode"] == "staged":
         stage_tmp = tempfile.TemporaryDirectory(prefix="veripilot_stage_")
         work = Path(stage_tmp.name)
@@ -758,23 +903,26 @@ def test_fn(
     )
 
 
-def build(design: str, root: Path, mdir: Path) -> Path:
-    """Compile the golden RTL with its testbench. Returns the simulator path."""
-    ex = root / "examples" / design
-    rtl, tb = ex / "golden" / f"{design}.v", ex / f"tb_{design}.v"
-    for f in (rtl, tb):
-        if not f.exists():
-            raise FileNotFoundError(f)
-    top = f"tb_{design}"
-    cmd = _tool_cmd("verilator") + [
-        "--binary", "--timing", "-Wno-fatal", "-CFLAGS", "-std=gnu++17",
-        "--top-module", top, "--Mdir", str(mdir), str(rtl), str(tb),
-    ]
-    res = subprocess.run(cmd, cwd=ex, capture_output=True, text=True)
-    if res.returncode != 0:
-        raise RuntimeError(f"Verilator build failed for {design}:\n{res.stderr or res.stdout}")
-    exe = mdir / (f"V{top}.exe" if os.name == "nt" else f"V{top}")
-    return exe
+def build(design: str, root: Path, mdir: Path, *, variant: str = "golden") -> Path:
+    """Compile a project (example or veripilot.toml manifest) with its testbench via load_project."""
+    from core import load_project
+
+    cand = Path(design)
+    if cand.exists():
+        target = cand
+        proj_repo_root = root if (root.resolve() == target.resolve() or root.resolve() in target.resolve().parents) else None
+        proj = load_project(target, variant=variant, repo_root=proj_repo_root)
+    else:
+        ex = root / "examples" / design
+        proj = load_project(ex, variant=variant, repo_root=root)
+
+    with tempfile.TemporaryDirectory(prefix="veripilot_build_src_") as stage_dir:
+        written = proj.write_to(Path(stage_dir))
+        cmd = _tool_cmd("verilator") + _build_flags_from_written(written, mdir)
+        res = subprocess.run(cmd, cwd=written.dir, capture_output=True, text=True)
+        if res.returncode != 0:
+            raise RuntimeError(f"Verilator build failed for {design}:\n{res.stderr or res.stdout}")
+        return written.exe(mdir)
 
 
 def classify(returncode: int, output: str) -> str:
@@ -883,13 +1031,21 @@ def run(
     else:
         seed_list = [1]
 
+    cand = Path(design)
+    if cand.exists():
+        design_label = cand.parent.name if cand.name == "veripilot.toml" else cand.name
+        run_cwd = cand.parent if cand.is_file() else cand
+    else:
+        design_label = str(design)
+        run_cwd = root / "examples" / design
+
     with tempfile.TemporaryDirectory(prefix="veripilot_regress_") as tmp:
         exe = build(design, root, Path(tmp) / "obj_dir")
         tests = _run_seeds(
-            design,
+            design_label,
             exe,
             seed_list,
-            root / "examples" / design,
+            run_cwd,
             parallel=parallel,
             max_workers=max_workers,
         )
@@ -931,13 +1087,18 @@ def run_project(
         design_name = (
             _proj_get(project, "name")
             or _proj_get(project, "design")
+            or (Path(project).parent.name if isinstance(project, (str, Path)) and Path(project).name == "veripilot.toml" else None)
             or (Path(project).name if isinstance(project, (str, Path)) else None)
             or top
             or "project"
         )
     if test_name is None:
-        if isinstance(tb_opt, (str, Path)):
+        if _proj_get(project, "testbench_top"):
+            test_name = str(_proj_get(project, "testbench_top"))
+        elif isinstance(tb_opt, (str, Path)):
             test_name = PurePosixPath(str(tb_opt).replace("\\", "/")).stem
+        elif isinstance(tb_opt, Sequence) and not isinstance(tb_opt, (str, bytes)) and len(tb_opt) > 0:
+            test_name = PurePosixPath(str(tb_opt[0]).replace("\\", "/")).stem
         else:
             test_name = top or f"tb_{design_name}"
 
@@ -975,7 +1136,8 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("design", nargs="?", default="fifo")
     p.add_argument("--seed", type=int, default=None, help="Run a single random seed")
     p.add_argument("--seeds", type=int, nargs="+", default=[1], help="Run one or more random seeds")
-    p.add_argument("--project-dir", type=Path, default=None, help="Run regression on a multi-file project directory")
+    p.add_argument("--variant", default="golden", choices=["golden", "buggy"], help="Example layout variant")
+    p.add_argument("--project-dir", type=Path, default=None, help="Run regression on a multi-file project directory or veripilot.toml")
     p.add_argument("--top", default=None, help="Top module name for --project-dir")
     p.add_argument("--include-dir", action="append", default=[], dest="include_dirs", help="Include directory (-I)")
     p.add_argument("--define", action="append", default=[], dest="defines", help="Preprocessor define (NAME or NAME=VAL)")
@@ -985,16 +1147,36 @@ def main(argv: list[str] | None = None) -> int:
     args = p.parse_args(argv)
     try:
         if args.project_dir is not None:
-            proj = {
-                "root": args.project_dir,
-                "name": args.project_dir.name,
-                "top": args.top,
-                "include_dirs": args.include_dirs,
-                "defines": args.defines,
-                "testbench": args.testbenches or None,
-            }
+            loaded = _try_load_core_project(args.project_dir, variant=args.variant)
+            if loaded is not None and not (args.top or args.include_dirs or args.defines or args.testbenches):
+                tests = run_project(
+                    loaded,
+                    seeds=args.seeds,
+                    seed=args.seed,
+                    out_path=args.out,
+                    parallel=not args.no_parallel,
+                )
+            else:
+                proj = {
+                    "root": args.project_dir,
+                    "name": args.project_dir.parent.name if args.project_dir.name == "veripilot.toml" else args.project_dir.name,
+                    "top": args.top,
+                    "include_dirs": args.include_dirs,
+                    "defines": args.defines,
+                    "testbench": args.testbenches or None,
+                }
+                tests = run_project(
+                    proj,
+                    seeds=args.seeds,
+                    seed=args.seed,
+                    out_path=args.out,
+                    parallel=not args.no_parallel,
+                )
+        elif Path(args.design).exists():
+            loaded = _try_load_core_project(Path(args.design), variant=args.variant)
+            proj_arg: Any = loaded if loaded is not None else Path(args.design)
             tests = run_project(
-                proj,
+                proj_arg,
                 seeds=args.seeds,
                 seed=args.seed,
                 out_path=args.out,
