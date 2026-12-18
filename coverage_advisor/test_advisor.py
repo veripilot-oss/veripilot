@@ -6,6 +6,7 @@ from pathlib import Path
 from unittest.mock import patch
 from coverage_advisor.advisor import (
     parse_annotated_coverage,
+    parse_coverage_dat,
     parse_multi_file_coverage,
     is_declaration_line,
     update_results_json,
@@ -238,6 +239,142 @@ class TestCoverageAdvisor(unittest.TestCase):
         self.assertIn("+define+W=8", seen_cmds[0])
         self.assertIn("--coverage", seen_cmds[0])
         self.assertEqual(seen_cmds[0][seen_cmds[0].index("--top-module") + 1], "tb_uart")
+        self.assertIn("rtl/tx.v", rep["uncovered_by_file"])
+        self.assertEqual(len(rep["uncovered_by_file"]["rtl/tx.v"]), 1)
+        self.assertEqual(rep["uncovered_by_file"]["rtl/rx.v"], [])
+
+    def test_parse_coverage_dat_groups_uncovered_bins_per_file_key(self):
+        with tempfile.TemporaryDirectory() as tmpdir:
+            root = Path(tmpdir)
+            dat = root / "coverage.dat"
+            dat.write_text(
+                "\n".join([
+                    "# SystemC::Coverage-3",
+                    "C '\x01f\x02rtl/uart_tx.v\x01l\x0212\x01t\x02line\x01page\x02v_line/uart_tx\x01o\x02if' 5",
+                    "C '\x01f\x02rtl/uart_tx.v\x01l\x0218\x01t\x02branch\x01page\x02v_branch/uart_tx\x01o\x02else' 0",
+                    "C '\x01f\x02rtl/uart_rx.v\x01l\x0231\x01t\x02line\x01page\x02v_line/uart_rx\x01o\x02cover' 0",
+                    "C '\x01f\x02tb/tb_uart.v\x01l\x029\x01t\x02line\x01page\x02v_line/tb_uart' 0",
+                ]) + "\n",
+                encoding="utf-8",
+                newline="\n",
+            )
+            res = parse_coverage_dat(dat, ["rtl/uart_tx.v", "rtl/uart_rx.v"], repo_root=root)
+            self.assertEqual(res["total_bins"], 3)
+            self.assertEqual(res["covered_bins"], 1)
+            self.assertEqual(res["covered_percent"], 33.33)
+            self.assertEqual(set(res["uncovered_by_file"].keys()), {"rtl/uart_tx.v", "rtl/uart_rx.v"})
+            self.assertEqual(res["uncovered_by_file"]["rtl/uart_tx.v"][0]["line"], 18)
+            self.assertEqual(res["uncovered_by_file"]["rtl/uart_tx.v"][0]["kind"], "branch")
+            self.assertEqual(res["uncovered_by_file"]["rtl/uart_rx.v"][0]["line"], 31)
+
+    def test_run_project_coverage_with_load_project_and_health_results_json(self):
+        import subprocess
+        from core import load_project
+        from health.score import compute_health
+        from regress import runner as reg_runner
+
+        with tempfile.TemporaryDirectory() as tmpdir:
+            root = Path(tmpdir)
+            uart = root / "uart"
+            (uart / "rtl").mkdir(parents=True)
+            (uart / "inc").mkdir()
+            (uart / "tb").mkdir()
+            (uart / "rtl" / "uart_pkg.sv").write_text("package uart_pkg;\n  localparam DIV = 4;\nendpackage\n", encoding="utf-8", newline="\n")
+            (uart / "rtl" / "uart_tx.sv").write_text("module uart_tx(input clk, output reg q);\n  always @(posedge clk) q <= ~q;\nendmodule\n", encoding="utf-8", newline="\n")
+            (uart / "inc" / "defs.vh").write_text("`define W 8\n", encoding="utf-8", newline="\n")
+            (uart / "tb" / "tb_uart.sv").write_text('module tb_uart;\n  initial $display("PASS");\nendmodule\n', encoding="utf-8", newline="\n")
+            (uart / "veripilot.toml").write_text(
+                'name = "uart"\ntop = "uart_tx"\n'
+                'sources = ["rtl/uart_tx.sv", "rtl/uart_pkg.sv"]\n'
+                'include_dirs = ["inc"]\ntestbench = ["tb/tb_uart.sv"]\n',
+                encoding="utf-8",
+                newline="\n",
+            )
+
+            def fake_run(cmd, cwd=None, capture_output=None, text=None, timeout=None):
+                if "--coverage" in cmd:
+                    return subprocess.CompletedProcess(cmd, 0, "", "")
+                if "--annotate" in cmd:
+                    ann_dir = Path(cmd[cmd.index("--annotate") + 1])
+                    (ann_dir / "uart_tx.sv").write_text(" 000004   always @(posedge clk) q <= ~q;\n%000000   if (0) q <= 0;\n", encoding="utf-8", newline="\n")
+                    (ann_dir / "uart_pkg.sv").write_text(" 000001   localparam DIV = 4;\n", encoding="utf-8", newline="\n")
+                    (Path(cwd) / "coverage.dat").write_text(
+                        "C '\x01f\x02rtl/uart_tx.sv\x01l\x022\x01t\x02branch' 0\n",
+                        encoding="utf-8",
+                        newline="\n",
+                    )
+                    return subprocess.CompletedProcess(cmd, 0, "", "")
+                return subprocess.CompletedProcess(cmd, 0, "PASS\n", "")
+
+            proj = load_project(uart)
+            with patch("coverage_advisor.advisor.subprocess.run", side_effect=fake_run):
+                cov_rep = run_project_coverage(proj)
+
+            self.assertEqual(cov_rep["name"], "uart")
+            self.assertEqual(len(cov_rep["uncovered_by_file"]["rtl/uart_tx.sv"]), 1)
+            self.assertEqual(cov_rep["bins"]["uncovered_by_file"]["rtl/uart_tx.sv"][0]["file"], "rtl/uart_tx.sv")
+
+            # Verify multi-file results.json validates and feeds health score cleanly
+            res_path = root / "results.json"
+            reg_runner.write_section(
+                res_path,
+                [{"design": "uart", "test": "tb_uart", "status": "pass", "seed": 1, "duration_s": 0.1}],
+                "5.034",
+            )
+            update_results_json({"uart": cov_rep}, res_path)
+            doc = json.loads(res_path.read_text(encoding="utf-8"))
+            self.assertEqual(validate_results_doc(doc), [])
+            health = compute_health(doc)
+            self.assertIsNotNone(health)
+            self.assertIn("regression", health["components"])
+            self.assertIn("coverage", health["components"])
+
+    def test_run_project_coverage_load_project_uart_verilator(self):
+        from core import load_project
+        from regress import runner as reg_runner
+
+        try:
+            if reg_runner.verilator_version() != reg_runner.REQUIRED_VERILATOR:
+                self.skipTest("Verilator 5.034 not available")
+        except Exception:
+            self.skipTest("Verilator 5.034 not available")
+
+        with tempfile.TemporaryDirectory() as tmpdir:
+            uart = Path(tmpdir) / "uart"
+            (uart / "rtl").mkdir(parents=True)
+            (uart / "tb").mkdir()
+            (uart / "rtl" / "uart_pkg.sv").write_text("package uart_pkg;\n  localparam DIV = 4;\nendpackage\n", encoding="utf-8", newline="\n")
+            (uart / "rtl" / "uart_tx.sv").write_text(
+                "module uart_tx(input clk, input en, output reg q);\n"
+                "  always @(posedge clk) begin\n"
+                "    if (en) q <= ~q;\n"
+                "    else q <= 1'b0;\n"
+                "  end\n"
+                "endmodule\n",
+                encoding="utf-8",
+                newline="\n",
+            )
+            (uart / "tb" / "tb_uart.sv").write_text(
+                "module tb_uart;\n"
+                "  reg clk = 0, en = 1; wire q;\n"
+                "  uart_tx u(.clk(clk), .en(en), .q(q));\n"
+                "  always #5 clk = ~clk;\n"
+                '  initial begin #25; $display("PASS"); $finish; end\n'
+                "endmodule\n",
+                encoding="utf-8",
+                newline="\n",
+            )
+            (uart / "veripilot.toml").write_text(
+                'name = "uart"\ntop = "uart_tx"\n'
+                'sources = ["rtl/uart_tx.sv", "rtl/uart_pkg.sv"]\n'
+                'testbench = ["tb/tb_uart.sv"]\n',
+                encoding="utf-8",
+                newline="\n",
+            )
+            rep = run_project_coverage(load_project(uart))
+            self.assertEqual(rep["name"], "uart")
+            self.assertIn("rtl/uart_tx.sv", rep["uncovered_by_file"])
+            self.assertTrue(any(u["file"] == "rtl/uart_tx.sv" for u in rep["uncovered"]))
 
 
 if __name__ == "__main__":
