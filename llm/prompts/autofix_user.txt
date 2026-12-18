@@ -1,0 +1,12 @@
+Lint warning to fix:
+  rule:    {rule}
+  file:    {file}
+  line:    {line}
+  message: {message}
+  same warning also at lines: {others}
+
+Project files (line numbers are shown before "|" and are NOT part of the code):
+
+{files}
+
+Reply with ONE unified diff that fixes this warning at the line above AND at every other line listed, or NOFIX.

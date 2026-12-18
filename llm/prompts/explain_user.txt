@@ -1,0 +1,11 @@
+Test: {test}
+Triage label: {label}  (repeatable = fails every seed; flaky = fails on some seeds only)
+
+Last lines of the simulator output:
+{log}
+
+Design files:
+
+{files}
+
+Explain the failure in plain language.
