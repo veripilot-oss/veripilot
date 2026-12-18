@@ -1,0 +1,22 @@
+--- a/benchmarks/spi/golden/spi.v
++++ b/benchmarks/spi/golden/spi.v
+@@ -19,7 +19,7 @@
+     spi_clk #(.CLK_DIV(CLK_DIV)) u_clk (
+         .clk(clk),
+         .reset(reset),
+-        .en(!cs_n),
++        .en(cs_n),
+         .sclk(sclk),
+         .sclk_edge(sclk_edge)
+     );
+--- a/benchmarks/spi/golden/spi_clk.v
++++ b/benchmarks/spi/golden/spi_clk.v
+@@ -13,7 +13,7 @@
+     always @(posedge clk) begin
+         if (reset || !en) begin
+             cnt       <= 8'd0;
+-            sclk      <= 1'b0;
++            sclk      <= 1'b1;
+             sclk_edge <= 1'b0;
+         end else if (cnt == CLK_DIV[7:0] - 8'd1) begin
+             cnt       <= 8'd0;

@@ -7,6 +7,7 @@ from pathlib import Path
 import pytest
 
 from core import Project, load_project, tomlmini
+from lint.linter import _get_verilator_base_cmd
 from core.project import order_sources, parse_filelist
 
 REPO = Path(__file__).resolve().parent.parent
@@ -219,7 +220,7 @@ def test_build_args(uart, tmp_path_factory):
 # ---- with Verilator --------------------------------------------------------------------
 
 def _build_and_run(w, mdir):
-    res = subprocess.run(["verilator"] + w.build_args(mdir), cwd=w.dir, capture_output=True, text=True)
+    res = subprocess.run(list(_get_verilator_base_cmd()) + w.build_args(mdir), cwd=w.dir, capture_output=True, text=True)
     assert res.returncode == 0, res.stderr
     return subprocess.run([str(w.exe(mdir))], cwd=w.dir, capture_output=True, text=True).stdout
 

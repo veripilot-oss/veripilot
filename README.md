@@ -28,7 +28,7 @@ Example designs live in `examples/` (`fifo`, `spi`, `timer`). Each has a `golden
 
 Lint finds **structural** mistakes without any testbench: a signal never driven, a width mismatch, a missing `case` branch, a latch. It cannot know what your design is *supposed* to do. A clean adder that subtracts instead of adds passes lint. For that you need tests, and coverage tells you where your tests are weak.
 
-Autofix is rule-based and has 10 rules: `BLKSEQ`, `COMBDLY`, `CASEINCOMPLETE`, `LATCH`, `WIDTHEXPAND`, `WIDTHTRUNC`, `UNUSEDSIGNAL`, `UNDRIVEN`, `SYNCASYNCNET` and `PINMISSING`. An LLM that drafts fixes is not built.
+Autofix is rule-based and has 10 rules: `BLKSEQ`, `COMBDLY`, `CASEINCOMPLETE`, `LATCH`, `WIDTHEXPAND`, `WIDTHTRUNC`, `UNUSEDSIGNAL`, `UNDRIVEN`, `SYNCASYNCNET` and `PINMISSING`. A second, optional fixer asks a language model for a patch ([llm/README.md](llm/README.md)). It is off unless you configure a key, and a patch is kept only if the warning is gone, nothing new appears and the testbench is no worse. Kept fixes are saved as a patch file for you to review; your source files are not changed.
 
 An optional LLM can draft test stimulus for lines that coverage never reached (see [coverage_advisor/README.md](coverage_advisor/README.md)). It is off unless you configure it, and the simulator still decides: a snippet is kept only if coverage rises. Without it, the rule-based generator is used.
 

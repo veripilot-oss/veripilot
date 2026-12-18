@@ -3,7 +3,15 @@ import re
 import tempfile
 import unittest
 from pathlib import Path
-from coverage_advisor.advisor import parse_annotated_coverage, is_declaration_line, update_results_json
+from unittest.mock import patch
+from coverage_advisor.advisor import (
+    parse_annotated_coverage,
+    parse_multi_file_coverage,
+    is_declaration_line,
+    update_results_json,
+    run_project_coverage,
+)
+from coverage_advisor.stimulus_advisor import extract_uncovered_context
 
 
 TS_PATTERN = re.compile(r"^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z$")
@@ -143,6 +151,93 @@ class TestCoverageAdvisor(unittest.TestCase):
             pct, uncovered = parse_annotated_coverage(ann_dir, src_file, repo_root=Path(tmpdir))
             self.assertEqual(pct, 60.0)
             self.assertEqual([u["line"] for u in uncovered], [4, 5])
+
+    def test_parse_multi_file_coverage_reports_file_per_missed_line(self):
+        with tempfile.TemporaryDirectory() as tmpdir:
+            root = Path(tmpdir)
+            ann_dir = root / "annotated"
+            ann_dir.mkdir()
+            (ann_dir / "uart_tx.v").write_text(
+                "\n".join([
+                    " 000010   tx_busy <= 1'b1;",
+                    "%000000   tx_err  <= 1'b1;",
+                ]) + "\n",
+                encoding="utf-8",
+            )
+            (ann_dir / "uart_rx.v").write_text(
+                "\n".join([
+                    " 000005   rx_valid <= 1'b1;",
+                    " 000005   rx_data  <= shift;",
+                    " ######   rx_overrun <= 1'b1;",
+                ]) + "\n",
+                encoding="utf-8",
+            )
+            sources = {
+                "rtl/uart_tx.v": root / "rtl" / "uart_tx.v",
+                "rtl/uart_rx.v": root / "rtl" / "uart_rx.v",
+            }
+            pct, uncovered, per_file = parse_multi_file_coverage(ann_dir, sources)
+            # 3 covered out of 5 points = 60.0%
+            self.assertEqual(pct, 60.0)
+            self.assertEqual(len(uncovered), 2)
+            self.assertEqual(uncovered[0]["file"], "rtl/uart_tx.v")
+            self.assertEqual(uncovered[0]["line"], 2)
+            self.assertEqual(uncovered[1]["file"], "rtl/uart_rx.v")
+            self.assertEqual(uncovered[1]["line"], 3)
+            self.assertEqual(per_file["rtl/uart_tx.v"]["covered_percent"], 50.0)
+            self.assertEqual(per_file["rtl/uart_rx.v"]["covered_percent"], 66.67)
+
+            ctx = extract_uncovered_context(uncovered)
+            self.assertIn("rtl/uart_tx.v Line 2:", ctx)
+            self.assertIn("rtl/uart_rx.v Line 3:", ctx)
+
+    def test_run_project_coverage_multi_file_reports_files(self):
+        import subprocess
+
+        seen_cmds = []
+
+        def fake_run(cmd, cwd=None, capture_output=None, text=None, timeout=None):
+            seen_cmds.append(list(cmd))
+            cmd_str = " ".join(str(x) for x in cmd)
+            if "--coverage" in cmd_str:
+                return subprocess.CompletedProcess(cmd, 0, "", "")
+            if "--annotate" in cmd_str:
+                ann_dir = Path(cmd[cmd.index("--annotate") + 1])
+                (ann_dir / "tx.v").write_text(" 000004   a <= 1;\n%000000   b <= 0;\n", encoding="utf-8")
+                (ann_dir / "rx.v").write_text(" 000002   c <= 1;\n", encoding="utf-8")
+                (ann_dir / "tb_uart.v").write_text("%000000   tb_missed <= 1;\n", encoding="utf-8")
+                return subprocess.CompletedProcess(cmd, 0, "", "")
+            return subprocess.CompletedProcess(cmd, 0, "PASS\n", "")
+
+        project = {
+            "name": "uart",
+            "files": {
+                "inc/defs.vh": "`define W 8\n",
+                "rtl/pkg.sv": "package pkg; endpackage\n",
+                "rtl/tx.v": "module tx; endmodule\n",
+                "rtl/rx.v": "module rx; endmodule\n",
+                "tb/tb_uart.v": "module tb_uart; endmodule\n",
+            },
+            "sources": ["rtl/pkg.sv", "rtl/tx.v", "rtl/rx.v"],
+            "include_dirs": ["inc"],
+            "defines": {"W": "8"},
+            "top": "uart_top",
+            "testbench_top": "tb_uart",
+            "testbench": ["tb/tb_uart.v"],
+        }
+        with patch("coverage_advisor.advisor.subprocess.run", side_effect=fake_run):
+            rep = run_project_coverage(project)
+
+        self.assertEqual(rep["name"], "uart")
+        # 2 covered of 3 points across rtl/tx.v and rtl/rx.v (tb_uart.v excluded)
+        self.assertEqual(rep["covered_percent"], 66.67)
+        self.assertEqual(len(rep["uncovered"]), 1)
+        self.assertEqual(rep["uncovered"][0]["file"], "rtl/tx.v")
+        self.assertEqual(rep["uncovered"][0]["line"], 2)
+        self.assertIn("-Iinc", seen_cmds[0])
+        self.assertIn("+define+W=8", seen_cmds[0])
+        self.assertIn("--coverage", seen_cmds[0])
+        self.assertEqual(seen_cmds[0][seen_cmds[0].index("--top-module") + 1], "tb_uart")
 
 
 if __name__ == "__main__":

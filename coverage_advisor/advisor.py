@@ -9,14 +9,16 @@ standardized JSON reports.
 from __future__ import annotations
 
 import argparse
+from collections.abc import Mapping, Sequence
 from datetime import datetime, timezone
 import json
 import os
+from pathlib import Path, PurePosixPath
 import re
 import shutil
 import subprocess
 import sys
-from pathlib import Path
+import tempfile
 from typing import Any, Dict, List
 
 
@@ -46,31 +48,29 @@ def is_declaration_line(code: str) -> bool:
     return False
 
 
-def parse_annotated_coverage(annotated_dir: Path, source_file: Path, repo_root: Path | None = None) -> tuple[float, list[dict[str, Any]]]:
-    """Parse Verilator annotated coverage file to extract coverage stats and uncovered lines.
-    
-    Filters out port declarations and structural keywords so only actual statement
-    and branch lines are reported as uncovered.
-    Uses repo-root-relative path for the 'file' field.
-    """
-    annotated_file = annotated_dir / source_file.name
-    if not annotated_file.exists():
-        # Fallback: search for any annotated file matching source name
-        candidates = list(annotated_dir.glob(f"*{source_file.name}*"))
-        if candidates:
-            annotated_file = candidates[0]
-        else:
-            return 0.0, []
+def _find_annotated_file(
+    annotated_dir: Path,
+    source_file: Path,
+    rel_key: str | None = None,
+) -> Path | None:
+    """Locate the Verilator-annotated file corresponding to a source file."""
+    candidates_to_check: list[Path] = []
+    if rel_key:
+        candidates_to_check.append(annotated_dir / rel_key)
+        candidates_to_check.append(annotated_dir / PurePosixPath(rel_key).name)
+    candidates_to_check.append(annotated_dir / source_file.name)
+    for cand in candidates_to_check:
+        if cand.is_file():
+            return cand
+    glob_hits = sorted(annotated_dir.glob(f"*{source_file.name}*"))
+    return glob_hits[0] if glob_hits else None
 
-    # Compute relative file path to repo root if possible
-    if repo_root:
-        try:
-            rel_file_path = source_file.resolve().relative_to(repo_root.resolve()).as_posix()
-        except Exception:
-            rel_file_path = source_file.as_posix()
-    else:
-        rel_file_path = source_file.as_posix()
 
+def _parse_annotated_counts(
+    annotated_file: Path,
+    rel_file_path: str,
+) -> tuple[int, int, list[dict[str, Any]]]:
+    """Parse one Verilator-annotated file into (covered_points, total_points, uncovered)."""
     uncovered: list[dict[str, Any]] = []
     total_points = 0
     covered_points = 0
@@ -90,7 +90,7 @@ def parse_annotated_coverage(annotated_dir: Path, source_file: Path, repo_root: 
             if match:
                 prefix = match.group(1).strip()
                 code_text = match.group(2).strip()
-                
+
                 # Check if it's a declaration/port definition that shouldn't be counted as an uncovered statement/branch gap
                 is_decl = is_declaration_line(code_text)
 
@@ -108,8 +108,78 @@ def parse_annotated_coverage(annotated_dir: Path, source_file: Path, repo_root: 
                     total_points += 1
                     covered_points += 1
 
+    return covered_points, total_points, uncovered
+
+
+def parse_annotated_coverage(annotated_dir: Path, source_file: Path, repo_root: Path | None = None) -> tuple[float, list[dict[str, Any]]]:
+    """Parse Verilator annotated coverage file to extract coverage stats and uncovered lines.
+    
+    Filters out port declarations and structural keywords so only actual statement
+    and branch lines are reported as uncovered.
+    Uses repo-root-relative path for the 'file' field.
+    """
+    annotated_file = _find_annotated_file(annotated_dir, source_file)
+    if annotated_file is None:
+        return 0.0, []
+
+    # Compute relative file path to repo root if possible
+    if repo_root:
+        try:
+            rel_file_path = source_file.resolve().relative_to(repo_root.resolve()).as_posix()
+        except Exception:
+            rel_file_path = source_file.as_posix()
+    else:
+        rel_file_path = source_file.as_posix()
+
+    covered_points, total_points, uncovered = _parse_annotated_counts(annotated_file, rel_file_path)
     percent = (covered_points / total_points * 100.0) if total_points > 0 else 100.0
     return round(percent, 2), uncovered
+
+
+def parse_multi_file_coverage(
+    annotated_dir: Path,
+    source_files: Sequence[Path | str] | Mapping[str, Path | str],
+    repo_root: Path | None = None,
+) -> tuple[float, list[dict[str, Any]], dict[str, dict[str, Any]]]:
+    """Parse Verilator annotated coverage across multiple design files.
+
+    Returns (overall_percent, uncovered_items, per_file_summary), where every entry
+    in uncovered_items carries its repo-relative forward-slash ``file`` path.
+    """
+    if isinstance(source_files, Mapping):
+        entries = [(str(k).replace("\\", "/"), Path(v)) for k, v in source_files.items()]
+    else:
+        entries = []
+        for item in source_files:
+            p = Path(item)
+            if repo_root:
+                try:
+                    rel = p.resolve().relative_to(repo_root.resolve()).as_posix()
+                except Exception:
+                    rel = p.as_posix()
+            else:
+                rel = p.as_posix()
+            entries.append((rel, p))
+
+    total_covered = 0
+    total_points = 0
+    all_uncovered: list[dict[str, Any]] = []
+    per_file: dict[str, dict[str, Any]] = {}
+
+    for rel_key, src_path in entries:
+        ann = _find_annotated_file(annotated_dir, src_path, rel_key=rel_key)
+        if ann is None:
+            per_file[rel_key] = {"covered_percent": 0.0, "uncovered_count": 0}
+            continue
+        cov_pts, pts, uncov = _parse_annotated_counts(ann, rel_key)
+        total_covered += cov_pts
+        total_points += pts
+        all_uncovered.extend(uncov)
+        pct = round((cov_pts / pts * 100.0) if pts > 0 else 100.0, 2)
+        per_file[rel_key] = {"covered_percent": pct, "uncovered_count": len(uncov)}
+
+    overall_pct = round((total_covered / total_points * 100.0) if total_points > 0 else 100.0, 2)
+    return overall_pct, all_uncovered, per_file
 
 
 def _resolve_tool_cmd(tool_name: str) -> list[str]:
@@ -229,6 +299,157 @@ def run_design_coverage(design_name: str, root_dir: Path) -> dict[str, Any]:
         "covered_percent": covered_pct,
         "uncovered": uncovered
     }
+
+
+def _proj_get(project: Any, key: str, default: Any = None) -> Any:
+    if isinstance(project, Mapping):
+        return project.get(key, default)
+    return getattr(project, key, default)
+
+
+def run_project_coverage(
+    project: Any,
+    name: str | None = None,
+    *,
+    seed: int | None = None,
+    timeout: float = 300,
+) -> dict[str, Any]:
+    """Build, run with coverage, and report per-file uncovered lines for a multi-file Project.
+
+    Supports Project dicts/objects (``files``, ``top``, ``include_dirs``, ``defines``,
+    ``testbench``, optional ``sources``) or a directory path on disk.
+    """
+    repo_root = Path(__file__).resolve().parent.parent
+    if str(repo_root) not in sys.path:
+        sys.path.insert(0, str(repo_root))
+
+    from regress.runner import (
+        _define_flags,
+        _exe_name,
+        _is_testbench_path,
+        _prepare_spec,
+    )
+
+    spec = _prepare_spec(project)
+    tb_raw = _proj_get(project, "testbench")
+    tb_list = (
+        [tb_raw] if isinstance(tb_raw, (str, Path))
+        else list(tb_raw) if tb_raw else []
+    )
+    tb_keys = {str(x).replace("\\", "/") for x in tb_list}
+
+    design_name = (
+        name
+        or _proj_get(project, "name")
+        or _proj_get(project, "design")
+        or (Path(project).name if isinstance(project, (str, Path)) else None)
+        or spec.get("top")
+        or "project"
+    )
+
+    verilator_bin = _resolve_tool_cmd("verilator")
+    cov_bin = _resolve_tool_cmd("verilator_coverage")
+
+    with tempfile.TemporaryDirectory(prefix="veripilot_cov_") as tmp:
+        work = Path(tmp)
+        obj_dir = work / "obj_dir"
+        annotate_dir = work / "annotated"
+        annotate_dir.mkdir(parents=True, exist_ok=True)
+
+        if spec["mode"] == "staged":
+            files = spec["files"]
+            for key, text in files.items():
+                dest = work / key
+                dest.parent.mkdir(parents=True, exist_ok=True)
+                dest.write_text(text, encoding="utf-8", newline="\n")
+            build_cwd = work
+            design_source_map = {
+                s: work / s
+                for s in spec["sources"]
+                if s not in tb_keys and (tb_keys or not _is_testbench_path(s))
+            }
+        else:
+            build_cwd = spec["cwd"]
+            design_source_map = {}
+            for s in spec["sources"]:
+                sp = Path(s)
+                try:
+                    rel = sp.resolve().relative_to(build_cwd.resolve()).as_posix()
+                except Exception:
+                    rel = sp.as_posix()
+                if rel not in tb_keys and str(sp) not in tb_keys and (tb_keys or not _is_testbench_path(rel)):
+                    design_source_map[rel] = sp
+
+        if not design_source_map:
+            design_source_map = {
+                (s if spec["mode"] == "staged" else Path(s).as_posix()): (work / s if spec["mode"] == "staged" else Path(s))
+                for s in spec["sources"]
+            }
+
+        coverage_dat = build_cwd / "coverage.dat"
+        if spec["mode"] == "disk" and coverage_dat.exists():
+            coverage_dat.unlink()
+
+        cmd = verilator_bin + [
+            "--binary",
+            "--timing",
+            "--coverage",
+            "-Wno-fatal",
+            "-CFLAGS",
+            "-std=gnu++17",
+        ]
+        for inc in spec["include_dirs"]:
+            cmd.append(f"-I{inc}")
+        cmd.extend(_define_flags(spec["defines"]))
+        if spec["top"]:
+            cmd.extend(["--top-module", spec["top"]])
+        cmd.extend(["--Mdir", str(obj_dir)])
+        cmd.extend(spec["sources"])
+
+        try:
+            res_build = subprocess.run(cmd, cwd=build_cwd, capture_output=True, text=True, timeout=timeout)
+            if res_build.returncode != 0:
+                err_msg = res_build.stderr.strip() or res_build.stdout.strip()
+                raise RuntimeError(f"Verilator build failed for {design_name} (code {res_build.returncode}):\n{err_msg}")
+
+            exe_path = obj_dir / _exe_name(spec["top"], spec["sources"])
+            if not exe_path.exists() and os.name == "nt":
+                exe_path = exe_path.with_suffix(".exe")
+            sim_cmd = [str(exe_path)]
+            if seed is not None:
+                sim_cmd.extend([f"+verilator+seed+{seed}", "+verilator+rand+reset+2"])
+            res_sim = subprocess.run(sim_cmd, cwd=build_cwd, capture_output=True, text=True, timeout=timeout)
+            if res_sim.returncode != 0:
+                err_msg = res_sim.stderr.strip() or res_sim.stdout.strip()
+                raise RuntimeError(f"Simulation execution failed for {design_name} (code {res_sim.returncode}):\n{err_msg}")
+
+            cov_cmd = cov_bin + [
+                "--annotate",
+                str(annotate_dir),
+                "--annotate-all",
+                "--annotate-min",
+                "1",
+                str(coverage_dat),
+            ]
+            res_cov = subprocess.run(cov_cmd, cwd=build_cwd, capture_output=True, text=True, timeout=timeout)
+            if res_cov.returncode != 0:
+                err_msg = res_cov.stderr.strip() or res_cov.stdout.strip()
+                raise RuntimeError(f"verilator_coverage failed for {design_name} (code {res_cov.returncode}):\n{err_msg}")
+
+            covered_pct, uncovered, per_file = parse_multi_file_coverage(
+                annotate_dir,
+                design_source_map,
+                repo_root=None if spec["mode"] == "staged" else build_cwd,
+            )
+            return {
+                "name": str(design_name),
+                "covered_percent": covered_pct,
+                "uncovered": uncovered,
+                "files": per_file,
+            }
+        finally:
+            if spec["mode"] == "disk" and coverage_dat.exists():
+                coverage_dat.unlink()
 
 
 def update_results_json(coverage_summary: dict[str, Any], results_path: Path) -> None:

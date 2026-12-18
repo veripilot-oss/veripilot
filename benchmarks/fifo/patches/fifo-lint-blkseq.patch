@@ -1,0 +1,37 @@
+--- a/benchmarks/fifo/golden/fifo_ctrl.v
++++ b/benchmarks/fifo/golden/fifo_ctrl.v
+@@ -9,18 +9,23 @@
+     output wire [ADDR_WIDTH-1:0] w_addr,
+     output wire [ADDR_WIDTH-1:0] r_addr,
+     output wire                  full,
+-    output wire                  empty
++    output wire                  empty,
++    output wire                  _bug_sink
+ );
+     reg [ADDR_WIDTH:0] write_ptr;
+     reg [ADDR_WIDTH:0] read_ptr;
++    reg                seq_flag;
+ 
+     assign w_addr = write_ptr[ADDR_WIDTH-1:0];
+     assign r_addr = read_ptr[ADDR_WIDTH-1:0];
+     always @(posedge clk) begin
+-        if (reset)
++        if (reset) begin
+             write_ptr <= {(ADDR_WIDTH + 1){1'b0}};
+-        else if (w_en && !full)
++            seq_flag  <= 1'b0;
++        end else if (w_en && !full) begin
+             write_ptr <= write_ptr + 1'b1;
++            seq_flag  = 1'b1;
++        end
+     end
+ 
+     always @(posedge clk) begin
+@@ -30,6 +35,7 @@
+             read_ptr <= read_ptr + 1'b1;
+     end
+ 
++    assign _bug_sink = seq_flag;
+     assign empty = (write_ptr == read_ptr);
+     assign full  = (read_ptr == {~write_ptr[ADDR_WIDTH], write_ptr[ADDR_WIDTH-1:0]});
+ endmodule

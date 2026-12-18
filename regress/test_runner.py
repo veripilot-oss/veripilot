@@ -1,10 +1,12 @@
-"""Tests for the regression runner."""
+"""Tests for the regression runner (single-file, multi-file, Project, caching, parallel seeds)."""
 
+from concurrent.futures import ThreadPoolExecutor
 import json
-import shutil
+from pathlib import Path
 import subprocess
 import sys
-from pathlib import Path
+import threading
+from types import SimpleNamespace
 
 import pytest
 
@@ -61,6 +63,257 @@ def test_write_section_creates_valid_file(tmp_path):
     assert validate(json.loads(out.read_text())) == []
 
 
+@pytest.mark.parametrize("bad_key", ["/abs/x.v", "../x.v", "a\\b.v", "a/../b.v", ""])
+def test_test_fn_rejects_bad_file_keys(bad_key):
+    with pytest.raises(ValueError):
+        runner.test_fn({bad_key: "module x; endmodule\n"})
+
+
+def test_order_sources_puts_packages_before_modules_and_testbench_last():
+    files = {
+        "rtl/top.sv": "import b_pkg::*; module top; endmodule\n",
+        "rtl/b_pkg.sv": "import a_pkg::*; package b_pkg; endpackage\n",
+        "rtl/a_pkg.sv": "package a_pkg; endpackage\n",
+        "tb/tb_top.sv": "module tb_top; endmodule\n",
+    }
+    ordered = runner.order_sources(sorted(files.keys()), files, ["tb/tb_top.sv"])
+    assert ordered == ["rtl/a_pkg.sv", "rtl/b_pkg.sv", "rtl/top.sv", "tb/tb_top.sv"]
+
+
+@pytest.mark.parametrize(
+    "build_rc,sim_rc,sim_out,raise_timeout,expected",
+    [
+        (1, 0, "", False, "NOT BUILDABLE"),
+        (0, 0, "PASS\n", False, "PASS"),
+        (0, 0, "FAIL: mismatch\n", False, "FAIL"),
+        (0, 1, "PASS\n", False, "FAIL"),
+        (0, 0, "", True, "TIMEOUT"),
+    ],
+)
+def test_test_fn_verdicts(monkeypatch, build_rc, sim_rc, sim_out, raise_timeout, expected):
+    def fake_run(cmd, cwd=None, capture_output=None, text=None, timeout=None):
+        if any("--binary" in str(a) for a in cmd):
+            return subprocess.CompletedProcess(cmd, build_rc, stdout="", stderr="")
+        if raise_timeout:
+            raise subprocess.TimeoutExpired(cmd, timeout)
+        return subprocess.CompletedProcess(cmd, sim_rc, stdout=sim_out, stderr="")
+
+    monkeypatch.setattr(runner.subprocess, "run", fake_run)
+    files = {
+        "rtl/cnt.v": "module cnt; endmodule\n",
+        "tb/tb_cnt.v": "module tb_cnt; endmodule\n",
+    }
+    got = runner.test_fn(files, top="tb_cnt", use_cache=False)
+    assert got == expected
+
+
+def test_quoted_define_uses_vc_file_and_records_build_error(monkeypatch):
+    seen_cmds = []
+
+    def fake_run(cmd, cwd=None, capture_output=None, text=None, timeout=None):
+        seen_cmds.append(list(cmd))
+        return subprocess.CompletedProcess(cmd, 1, stdout="", stderr="%Error: mock syntax error")
+
+    monkeypatch.setattr(runner.subprocess, "run", fake_run)
+    files = {"rtl/cnt.v": "module cnt; endmodule\n", "tb/tb_cnt.v": "module tb_cnt; endmodule\n"}
+    verdict = runner.test_fn(files, top="tb_cnt", defines={"TEST_IN": "8'h5A"}, use_cache=False)
+    assert verdict == "NOT BUILDABLE"
+    assert "-f" in seen_cmds[0]
+    assert "mock syntax error" in runner.get_last_build_error()
+
+
+def test_run_one_seed_directory_is_cwd_independent_and_cleans_obj_dir(tmp_path, monkeypatch):
+    proj_dir = tmp_path / "proj"
+    (proj_dir / "rtl").mkdir(parents=True)
+    (proj_dir / "inc").mkdir()
+    (proj_dir / "tb").mkdir()
+    (proj_dir / "rtl" / "defs_pkg.sv").write_text("package defs_pkg; endpackage\n", encoding="utf-8")
+    (proj_dir / "rtl" / "top.sv").write_text("`include \"hdr.vh\"\nmodule top; endmodule\n", encoding="utf-8")
+    (proj_dir / "inc" / "hdr.vh").write_text("`define OK 1\n", encoding="utf-8")
+    (proj_dir / "tb" / "tb_top.sv").write_text("module tb_top; endmodule\n", encoding="utf-8")
+
+    other_dir = tmp_path / "elsewhere"
+    other_dir.mkdir()
+    monkeypatch.chdir(other_dir)
+
+    seen_cmds = []
+    mdirs = []
+
+    def fake_run(cmd, cwd=None, capture_output=None, text=None, timeout=None):
+        seen_cmds.append((list(cmd), cwd))
+        if "--binary" in cmd:
+            mdir = Path(cmd[cmd.index("--Mdir") + 1])
+            mdirs.append(mdir)
+            mdir.mkdir(parents=True, exist_ok=True)
+            return subprocess.CompletedProcess(cmd, 0, "", "")
+        return subprocess.CompletedProcess(cmd, 0, "PASS\n", "")
+
+    monkeypatch.setattr(runner.subprocess, "run", fake_run)
+    verdict = runner.run_one_seed(
+        proj_dir,
+        defines={"WIDTH": "8", "SIM": None},
+        top="tb_top",
+        seed=5,
+        use_cache=False,
+    )
+    assert verdict == "PASS"
+    build_cmd, build_cwd = seen_cmds[0]
+    sim_cmd, _ = seen_cmds[1]
+    assert Path(build_cwd) == proj_dir.resolve()
+    assert any(str(a).startswith("-I") and "inc" in str(a) for a in build_cmd)
+    assert "+define+WIDTH=8" in build_cmd and "+define+SIM" in build_cmd
+    assert build_cmd[build_cmd.index("--top-module") + 1] == "tb_top"
+    # Packages first, design next, testbench last; headers excluded
+    src_args = build_cmd[build_cmd.index("--Mdir") + 2:]
+    assert [Path(s).name for s in src_args] == ["defs_pkg.sv", "top.sv", "tb_top.sv"]
+    assert "+verilator+seed+5" in sim_cmd
+    # No obj_dir left in project, cwd, or temp build dir
+    assert not (proj_dir / "obj_dir").exists()
+    assert not (other_dir / "obj_dir").exists()
+    assert all(not m.exists() for m in mdirs)
+
+
+def test_run_one_seed_file_list_and_project_object(tmp_path, monkeypatch):
+    rtl1 = tmp_path / "pkg.sv"
+    rtl2 = tmp_path / "dut.v"
+    tb = tmp_path / "tb_dut.v"
+    inc = tmp_path / "inc"
+    inc.mkdir()
+    for p in (rtl1, rtl2, tb):
+        p.write_text("// stub\n", encoding="utf-8")
+    rtl1.write_text("package pkg; endpackage\n", encoding="utf-8")
+
+    cmds = []
+
+    def fake_run(cmd, cwd=None, capture_output=None, text=None, timeout=None):
+        cmds.append(list(cmd))
+        if "--binary" in cmd:
+            return subprocess.CompletedProcess(cmd, 0, "", "")
+        return subprocess.CompletedProcess(cmd, 0, "PASS\n", "")
+
+    monkeypatch.setattr(runner.subprocess, "run", fake_run)
+    # Pass design files with dut before pkg to verify package-first ordering
+    res = runner.run_one_seed(
+        [rtl2, rtl1],
+        tb,
+        include_dirs=[inc],
+        defines=["FAST=1"],
+        top="tb_dut",
+        use_cache=False,
+    )
+    assert res == "PASS"
+    src_args = cmds[0][cmds[0].index("--Mdir") + 2:]
+    assert [Path(s).name for s in src_args] == ["pkg.sv", "dut.v", "tb_dut.v"]
+    assert "+define+FAST=1" in cmds[0]
+
+    # Test Sarang's Project object (attribute access with separate top and testbench_top)
+    cmds.clear()
+    proj = SimpleNamespace(
+        files={
+            "rtl/dut.v": "module dut; endmodule\n",
+            "inc/cfg.vh": "`define X 1\n",
+            "tb/tb_dut.v": "module tb_dut; endmodule\n",
+        },
+        sources=["rtl/dut.v"],
+        top="dut",
+        testbench_top="tb_dut",
+        include_dirs=["inc"],
+        defines={"X": "2", "SIM": True},
+        testbench=["tb/tb_dut.v"],
+    )
+    assert runner.run_one_seed(proj, seed=3, use_cache=False) == "PASS"
+    assert "-Iinc" in cmds[0]
+    assert "+define+X=2" in cmds[0] and "+define+SIM" in cmds[0]
+    assert cmds[0][cmds[0].index("--top-module") + 1] == "tb_dut"
+    assert "+verilator+seed+3" in cmds[1]
+
+
+def test_build_cache_reuses_unchanged_binary_and_invalidates_on_change(tmp_path, monkeypatch):
+    cache_dir = tmp_path / "cache"
+    compile_count = 0
+    sim_count = 0
+
+    def fake_run(cmd, cwd=None, capture_output=None, text=None, timeout=None):
+        nonlocal compile_count, sim_count
+        if "--binary" in cmd:
+            compile_count += 1
+            mdir = Path(cmd[cmd.index("--Mdir") + 1])
+            top = cmd[cmd.index("--top-module") + 1]
+            mdir.mkdir(parents=True, exist_ok=True)
+            exe_name = f"V{top}.exe" if runner.os.name == "nt" else f"V{top}"
+            (mdir / exe_name).write_text("fake binary", encoding="utf-8")
+            return subprocess.CompletedProcess(cmd, 0, "", "")
+        sim_count += 1
+        return subprocess.CompletedProcess(cmd, 0, "PASS\n", "")
+
+    monkeypatch.setattr(runner.subprocess, "run", fake_run)
+    files = {"rtl/a.v": "module a; endmodule\n", "tb/tb_a.v": "module tb_a; endmodule\n"}
+
+    assert runner.run_one_seed(files, top="tb_a", seed=1, use_cache=True, cache_dir=cache_dir) == "PASS"
+    assert runner.run_one_seed(files, top="tb_a", seed=2, use_cache=True, cache_dir=cache_dir) == "PASS"
+    assert compile_count == 1
+    assert sim_count == 2
+
+    # Edit file text -> cache misses and recompiles once
+    files_v2 = dict(files)
+    files_v2["rtl/a.v"] = "module a; wire x; endmodule\n"
+    assert runner.run_one_seed(files_v2, top="tb_a", seed=1, use_cache=True, cache_dir=cache_dir) == "PASS"
+    assert compile_count == 2
+    assert sim_count == 3
+
+
+def test_run_project_parallel_seeds_and_optional_single_seed(tmp_path, monkeypatch):
+    monkeypatch.setattr(runner, "verilator_version", lambda: runner.REQUIRED_VERILATOR)
+    active = 0
+    peak = 0
+    lock = threading.Lock()
+
+    def fake_run(cmd, cwd=None, capture_output=None, text=None, timeout=None):
+        nonlocal active, peak
+        if "--binary" in cmd:
+            return subprocess.CompletedProcess(cmd, 0, "", "")
+        with lock:
+            active += 1
+            peak = max(peak, active)
+        try:
+            runner.time.sleep(0.03)
+            seed_arg = next(a for a in cmd if "+verilator+seed+" in str(a))
+            seed = int(str(seed_arg).rsplit("+", 1)[1])
+            out = "FAIL\n" if seed == 2 else "PASS\n"
+            return subprocess.CompletedProcess(cmd, 0, out, "")
+        finally:
+            with lock:
+                active -= 1
+
+    monkeypatch.setattr(runner.subprocess, "run", fake_run)
+
+    proj = {
+        "name": "uart",
+        "files": {"rtl/uart.v": "module uart; endmodule\n", "tb/tb_uart.v": "module tb_uart; endmodule\n"},
+        "top": "tb_uart",
+        "include_dirs": [],
+        "defines": {},
+        "testbench": "tb/tb_uart.v",
+    }
+    out_file = tmp_path / "results.json"
+    rows = runner.run_project(proj, seeds=[1, 2, 3, 4], out_path=out_file, parallel=True, use_cache=False)
+    assert [r["seed"] for r in rows] == [1, 2, 3, 4]
+    assert [r["status"] for r in rows] == ["pass", "fail", "pass", "pass"]
+    assert peak >= 2
+    doc = json.loads(out_file.read_text(encoding="utf-8"))
+    assert validate(doc) == []
+
+    # Optional single seed argument on run()
+    monkeypatch.setattr(runner, "build", lambda d, r, m: Path("Vtb_fifo"))
+    rows_single = runner.run("fifo", seed=7, out_path=out_file, root=tmp_path)
+    assert len(rows_single) == 1 and rows_single[0]["seed"] == 7
+
+    # CLI --seed and --no-parallel
+    assert runner.main(["fifo", "--seed", "9", "--no-parallel", "--out", str(out_file)]) == 0
+    doc2 = json.loads(out_file.read_text(encoding="utf-8"))
+    assert any(t["seed"] == 9 and t["status"] == "pass" for t in doc2["regression"]["tests"])
+
+
 def _verilator_ok():
     try:
         return runner.verilator_version() == runner.REQUIRED_VERILATOR
@@ -77,3 +330,58 @@ def test_fifo_end_to_end(tmp_path):
     doc = json.loads(out.read_text())
     assert validate(doc) == []
     assert doc["run"]["verilator_version"] == "5.034"
+
+
+@pytest.mark.skipif(not _verilator_ok(), reason="Verilator 5.034 not available")
+def test_multifile_project_with_pkg_include_and_define_end_to_end(tmp_path):
+    files = {
+        "inc/defs.vh": "`define EXPECTED_VAL 8'h5A\n",
+        "rtl/types_pkg.sv": "package types_pkg;\n  typedef logic [7:0] byte_t;\nendpackage\n",
+        "rtl/sub.sv": (
+            "import types_pkg::*;\n"
+            "module sub(input byte_t d, output byte_t q);\n"
+            "  assign q = d;\n"
+            "endmodule\n"
+        ),
+        "rtl/top.sv": (
+            "`include \"defs.vh\"\n"
+            "import types_pkg::*;\n"
+            "module top(input byte_t d, output byte_t q);\n"
+            "  sub u_sub(.d(d), .q(q));\n"
+            "endmodule\n"
+        ),
+        "tb/tb_top.sv": (
+            "`include \"defs.vh\"\n"
+            "module tb_top;\n"
+            "  reg [7:0] d = `TEST_IN;\n"
+            "  wire [7:0] q;\n"
+            "  top dut(.d(d), .q(q));\n"
+            "  initial begin\n"
+            "    #1;\n"
+            "    if (q === `EXPECTED_VAL) $display(\"PASS\");\n"
+            "    else $display(\"FAIL: got %h\", q);\n"
+            "    $finish;\n"
+            "  end\n"
+            "endmodule\n"
+        ),
+    }
+    got_pass = runner.test_fn(
+        files,
+        testbench="tb/tb_top.sv",
+        top="tb_top",
+        include_dirs=["inc"],
+        defines={"TEST_IN": "90"},
+    )
+    assert got_pass == "PASS", (
+        f"expected PASS, got {got_pass!r}; build output:\n{runner.get_last_build_error()}"
+    )
+    got_fail = runner.test_fn(
+        files,
+        testbench="tb/tb_top.sv",
+        top="tb_top",
+        include_dirs=["inc"],
+        defines={"TEST_IN": "0"},
+    )
+    assert got_fail == "FAIL", (
+        f"expected FAIL, got {got_fail!r}; build output:\n{runner.get_last_build_error()}"
+    )

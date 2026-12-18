@@ -40,9 +40,13 @@ def extract_uncovered_context(uncovered_list: list[dict[str, Any]]) -> str:
 
     lines = []
     for item in uncovered_list:
+        file_path = item.get("file", "")
         line_no = item.get("line", "?")
         code = item.get("code", "").strip()
-        lines.append(f"Line {line_no}: {code}")
+        if file_path:
+            lines.append(f"{file_path} Line {line_no}: {code}")
+        else:
+            lines.append(f"Line {line_no}: {code}")
     return "\n".join(lines)
 
 
@@ -239,7 +243,7 @@ def evaluate_stimulus_in_sandbox(design_name: str, repo_root: Path) -> dict[str,
             shutil.copy2(golden_rtl, sandbox_golden / f"{design_name}.v")
             orig_tb = tb_file.read_text(encoding="utf-8")
             patched_tb = patch_testbench_content(orig_tb, candidate)
-            (sandbox_examples / f"tb_{design_name}.v").write_text(patched_tb, encoding="utf-8")
+            (sandbox_examples / f"tb_{design_name}.v").write_text(patched_tb, encoding="utf-8", newline="\n")
 
             # 4. Measure coverage on sandbox copy
             try:
