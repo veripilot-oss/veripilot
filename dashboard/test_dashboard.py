@@ -22,7 +22,7 @@ def test_every_fix_log_verdict_has_a_label():
 
 def test_prompts_are_folded_away_by_default():
     # system and user prompts are only shown inside a closed <details>
-    sec = _func("fixLogSection")
+    sec = _func("fixCards")
     assert 'folded("System prompt", r.system)' in sec
     assert 'folded("User prompt", r.user)' in sec
     assert sec.count("folded(") == 3   # reply, system and user
@@ -31,7 +31,7 @@ def test_prompts_are_folded_away_by_default():
 
 
 def test_fix_log_shows_verdict_changed_files_and_diff():
-    sec = _func("fixLogSection")
+    sec = _func("fixCards")
     for needle in ("FIX_VERDICTS[r.verdict]", "changedFiles(r.diff)", "diffView(r.diff)",
                    "r.tb_before", "r.tb_after", "r.note"):
         assert needle in sec
@@ -52,3 +52,36 @@ def test_no_html_injection():
 
 def test_fix_log_input_exists():
     assert 'id="fixlog"' in HTML and 'getElementById("fixlog")' in JS
+
+
+def test_per_design_health_uses_the_same_weights_and_penalties_as_health_score():
+    from health import score
+    m = re.search(r"const HEALTH_WEIGHTS = \{([^}]*)\}", JS)
+    js_weights = {k: float(v) for k, v in re.findall(r"(\w+): ([\d.]+)", m.group(1))}
+    assert js_weights == score.WEIGHTS
+    assert f"ERROR_PENALTY = {score.ERROR_PENALTY:g}" in JS
+    assert f"WARNING_PENALTY = {score.WARNING_PENALTY:g}" in JS
+
+
+def test_overall_health_is_still_shown_as_written():
+    # the page-level score block reads doc.health and never calls the per-design formula
+    assert "designHealth" not in _func("scoreBlock")
+    assert "h.score" in _func("scoreBlock")
+
+
+def test_design_row_has_health_pass_fail_seed_history_and_fix_log():
+    sec = _func("designsSection")
+    assert '["Health", healthCell]' in sec and '"Health"' in sec
+    assert "designStatus(doc, d)" in _func("testsCell")
+    panel = _func("detailPanel")
+    assert 'block("Seed history", seedHistory(r))' in panel
+    assert 'block("Fix log", fixCards(mine))' in panel
+
+
+def test_files_are_shown_as_full_repo_relative_keys():
+    # lint rows, autofix rows and fix-log cards print the file key as stored, never a basename
+    for name in ("detailPanel", "fixCards"):
+        body = _func(name)
+        assert "split(\"/\")" not in body and ".pop()" not in body
+    assert "`${x.file}:${x.line}`" in _func("detailPanel")
+    assert 'r.file || "?"' in _func("fixCards")

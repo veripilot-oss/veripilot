@@ -32,3 +32,18 @@ A missing section means that stage has not run. The page shows "not run", never 
   `rejected`, `nofix`, `no_llm`, `invalid_patch`, `warning_not_present`), rule, file and
   line, testbench before and after, tries, note, the changed files (from the diff) and
   the diff. The model reply and the long `system`/`user` prompts are folded away by default.
+
+## Multi-file designs
+
+Every file is shown as its full repo-relative key (`examples/uart/rtl/uart_tx.v:26`), in lint
+rows, autofix rows and fix-log cards. Each design row shows:
+
+- **Health**: that design's own score, computed in the page from its rows with the same
+  formula and weights as `health/score.py` (hover for the components). The overall score at
+  the top is still shown exactly as written in `health`; the per-design number is never written
+  back to `results.json`.
+- **PASS / FAIL**: from its regression runs (`FAIL (k of n)` when k runs failed).
+- **Seed history** (in the expanded row): one line per test with its seeds in order.
+- **Fix log** (in the expanded row, once a `.jsonl` fix log is open): the attempts whose file
+  key belongs to that design (same key as its lint or autofix rows, or under
+  `examples/<design>/`). The full log is still listed at the bottom.

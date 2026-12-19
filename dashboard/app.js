@@ -148,6 +148,8 @@ function testsCell(doc, d) {
   if (!doc.regression) return el("div", { cls: "pending", text: "not run" });
   const runs = byDesign(rows(doc, "regression", "tests"), d);
   if (!runs.length) return el("div", { cls: "pending", text: "no runs" });
+  const st = designStatus(doc, d);
+  cell.append(el("span", { cls: "tag " + (st.pass ? "pass" : "fail"), text: st.pass ? "PASS" : `FAIL (${st.runs - st.passed} of ${st.runs})` }));
   const names = [...new Set(runs.map((r) => r.test))];
   names.forEach((name) => {
     const label = byDesign(rows(doc, "triage", "labels"), d).find((l) => l.test === name);
@@ -168,6 +170,50 @@ function covCell(doc, d) {
     return el("div", { cls: "row" }, el("span", { text: name }), el("div", { cls: "bar" }, f), el("span", { cls: "v", text: pct(v) }));
   };
   return el("div", { cls: "cov" }, row("line", c.line_percent), row("toggle", c.toggle_percent));
+}
+
+/* ---------- per-design health ----------
+   results.json has one overall health score (shown as written, never recomputed).
+   The per-design number below is derived here from that design's own rows with the
+   same formula and weights as health/score.py. It is labelled as such and is never
+   written back. */
+const HEALTH_WEIGHTS = { regression: 0.40, coverage: 0.25, lint: 0.25, autofix: 0.10 };
+const ERROR_PENALTY = 10, WARNING_PENALTY = 2;
+
+function designHealth(doc, d) {
+  const comp = {};
+  if (doc.lint) {
+    const w = byDesign(rows(doc, "lint", "warnings"), d);
+    const errors = w.filter((x) => x.severity === "error").length;
+    comp.lint = Math.max(0, Math.min(100, 100 - ERROR_PENALTY * errors - WARNING_PENALTY * (w.length - errors)));
+  }
+  const t = byDesign(rows(doc, "regression", "tests"), d);
+  if (t.length) comp.regression = (100 * t.filter((x) => x.status === "pass").length) / t.length;
+  const vals = [];
+  byDesign(rows(doc, "coverage", "designs"), d).forEach((c) => ["line_percent", "toggle_percent"].forEach((k) => { if (c[k] !== null && c[k] !== undefined) vals.push(c[k]); }));
+  if (vals.length) comp.coverage = Math.max(0, Math.min(100, vals.reduce((a, b) => a + b, 0) / vals.length));
+  const a = byDesign(rows(doc, "autofix", "attempts"), d);
+  if (a.length) comp.autofix = (100 * a.filter((x) => x.verified === true).length) / a.length;
+  const names = Object.keys(comp);
+  if (!names.length) return null;
+  const total = names.reduce((s, n) => s + HEALTH_WEIGHTS[n], 0);
+  const score = names.reduce((s, n) => s + HEALTH_WEIGHTS[n] * comp[n], 0) / total;
+  return { score: Math.round(score * 10) / 10, components: comp };
+}
+
+function healthCell(doc, d) {
+  const h = designHealth(doc, d);
+  if (!h) return el("div", { cls: "pending", text: "n/a" });
+  return el("div", { cls: "dhealth " + tone(h.score), attrs: { title: "This design only, same formula as health/score.py: " + Object.entries(h.components).map(([k, v]) => `${k} ${v.toFixed(1)}`).join(", ") } }, el("span", { cls: "n", text: h.score.toFixed(1) }));
+}
+
+// Pass/fail of a design from its regression runs: every run passed, some failed, or none ran.
+function designStatus(doc, d) {
+  if (!doc.regression) return null;
+  const t = byDesign(rows(doc, "regression", "tests"), d);
+  if (!t.length) return null;
+  const p = t.filter((x) => x.status === "pass").length;
+  return { pass: p === t.length, passed: p, runs: t.length };
 }
 
 function lintCell(doc, d) {
@@ -245,6 +291,7 @@ function detailPanel(doc, d) {
   }
   if (doc.regression) {
     const r = byDesign(rows(doc, "regression", "tests"), d);
+    if (r.length) block("Seed history", seedHistory(r));
     block("Regression runs", r.length
       ? simpleTable(["Test", "Seed", "Status", "Seconds"], r.map((x) => [el("code", { text: x.test }), x.seed, x.status, x.duration_s]))
       : el("p", { cls: "empty", text: "No runs for this design." }));
@@ -260,7 +307,32 @@ function detailPanel(doc, d) {
         ]))
       : el("p", { cls: "empty", text: "No failing tests were labelled for this design." }));
   }
+  if (fixLog) {
+    const mine = fixLog.recs.filter((r) => designOfFix(doc, r) === d);
+    if (mine.length) block("Fix log", fixCards(mine));
+  }
   return panel;
+}
+
+// One row per test: its seeds in order, each pass or fail, with the run time.
+function seedHistory(runs) {
+  const names = [...new Set(runs.map((r) => r.test))];
+  return simpleTable(["Test", "Seeds (in order)", "Passed"], names.map((n) => {
+    const rs = runs.filter((r) => r.test === n);
+    return [el("code", { text: n }), seedStrip(rs), `${rs.filter((r) => r.status === "pass").length} of ${rs.length}`];
+  }));
+}
+
+// Which design a fix-log record belongs to: the design whose rows name the same file key,
+// else the examples/<design>/ folder in the key. null when neither matches.
+function designOfFix(doc, r) {
+  if (!r || typeof r.file !== "string") return null;
+  for (const [sec, key] of [["lint", "warnings"], ["autofix", "attempts"]]) {
+    const hit = rows(doc, sec, key).find((x) => x.file === r.file && x.design);
+    if (hit) return hit.design;
+  }
+  const m = r.file.match(/^examples\/([^/]+)\//);
+  return m && designsOf(doc).includes(m[1]) ? m[1] : null;
 }
 
 function designsSection(doc) {
@@ -273,13 +345,13 @@ function designsSection(doc) {
   }
   const box = el("div", { cls: "designs" });
   const cols = el("div", { cls: "cols" });
-  ["Design", "Lint", "Tests by seed", "Coverage", "Autofix", "Triage"].forEach((c) => cols.append(el("span", { text: c })));
+  ["Design", "Health", "Lint", "Tests by seed", "Coverage", "Autofix", "Triage"].forEach((c) => cols.append(el("span", { text: c })));
   box.append(cols);
   designs.forEach((d) => {
     const det = el("details", { cls: "design" });
     const sum = el("summary");
     sum.append(el("span", { cls: "dname", text: d }));
-    [["Lint", lintCell], ["Tests", testsCell], ["Coverage", covCell], ["Autofix", fixCell], ["Triage", triageCell]].forEach(([label, make]) => {
+    [["Health", healthCell], ["Lint", lintCell], ["Tests", testsCell], ["Coverage", covCell], ["Autofix", fixCell], ["Triage", triageCell]].forEach(([label, make]) => {
       const c = make(doc, d);
       c.prepend(lbl(label));
       sum.append(c);
@@ -352,8 +424,13 @@ function fixLogSection(log) {
   const counts = {};
   log.recs.forEach((r) => { counts[r.verdict] = (counts[r.verdict] || 0) + 1; });
   sec.append(el("p", { cls: "detail", text: Object.entries(counts).map(([k, n]) => `${n} ${(FIX_VERDICTS[k] || { text: k || "unknown" }).text}`).join(", ") }));
+  sec.append(fixCards(log.recs));
+  return sec;
+}
+
+function fixCards(recs) {
   const wrap = el("div");
-  log.recs.forEach((r) => {
+  recs.forEach((r) => {
     const v = FIX_VERDICTS[r.verdict] || { cls: "nofix", text: String(r.verdict || "unknown"), tip: "Unknown verdict." };
     const head = el("div", { cls: "head" },
       el("span", { cls: "tag " + v.cls, text: v.text, attrs: { title: v.tip } }),
@@ -373,8 +450,7 @@ function fixLogSection(log) {
     if (typeof r.user === "string" && r.user) card.append(folded("User prompt", r.user));
     wrap.append(card);
   });
-  sec.append(wrap);
-  return sec;
+  return wrap;
 }
 
 /* ---------- page ---------- */
