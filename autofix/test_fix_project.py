@@ -124,6 +124,28 @@ def test_out_dir_gets_changed_files_under_their_keys(tmp_path):
     assert not (tmp_path / "d" / "tb").exists()
 
 
+def test_lines_are_re_read_after_an_earlier_file_is_fixed():
+    files = {"rtl/a.v": NL.join(["BAD", ""]), "rtl/b.v": NL.join(["x", "BAD", "y", ""])}
+
+    def shifting(fs):                      # b.v's warning moves up once a.v is fixed
+        out = [("X", "rtl/a.v", 1)] if "BAD" in fs["rtl/a.v"] else []
+        if "BAD" in fs["rtl/b.v"]:
+            out.append(("X", "rtl/b.v", 3 if "BAD" in fs["rtl/a.v"] else 2))
+        return out
+    proj = _proj(files, ["rtl/a.v", "rtl/b.v"])
+    res = core.fix_project(proj, [_Rule], lint_impl=shifting, test_impl=_tests("PASS", "PASS", "PASS"))
+    assert set(res["fixed_files"]) == {"rtl/a.v", "rtl/b.v"}
+
+
+@pytest.mark.parametrize("key", ["../evil.v", "/abs/evil.v"])
+def test_a_key_that_escapes_out_dir_is_refused(tmp_path, key):
+    proj = _proj({key: NL.join(["BAD", ""])}, [key])
+    with pytest.raises(ValueError):
+        core.fix_project(proj, [_Rule], out_dir=tmp_path / "o", lint_impl=_lint,
+                         test_impl=_tests("PASS", "PASS"))
+    assert not (tmp_path / "evil.v").exists()
+
+
 def test_input_project_is_not_modified():
     files = _two_files()
     proj = _proj(files, ["rtl/a.v", "rtl/b.v"])

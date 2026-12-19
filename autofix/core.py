@@ -293,12 +293,11 @@ def fix_project(proj, rules, out_dir=None, regress=True, require_pass=False,
     attempts, fixed_lines = [], {}
 
     for rule in rules:
-        by_file = {}
-        for r, f, ln in cur_findings:
-            if r in rule.RULES and f in editable:
-                by_file.setdefault(f, []).append(ln)
-        for key in [k for k in editable if k in by_file]:
-            lines = by_file[key]
+        for key in editable:
+            # re-read the findings for every file: an earlier kept fix may have moved them
+            lines = [ln for r, f, ln in cur_findings if f == key and r in rule.RULES]
+            if not lines:
+                continue
             new_text, fixed = rule.fix_source(files[key], lines)
             if not fixed or new_text == files[key]:
                 continue
@@ -350,8 +349,11 @@ def fix_project(proj, rules, out_dir=None, regress=True, require_pass=False,
     result["status"] = "kept"
     result["fixed_files"] = changed
     if out_dir is not None:
+        base = (Path(out_dir) / name).resolve()
         for key, text in changed.items():
-            dest = Path(out_dir) / name / key
+            dest = (base / key).resolve()
+            if base != dest and base not in dest.parents:
+                raise ValueError(f"file key escapes out_dir: {key!r}")
             dest.parent.mkdir(parents=True, exist_ok=True)
             dest.write_text(text, encoding="utf-8", newline="\n")
     return result
