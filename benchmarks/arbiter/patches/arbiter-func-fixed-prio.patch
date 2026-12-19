@@ -1,0 +1,11 @@
+--- a/benchmarks/arbiter/golden/arbiter_rr.v
++++ b/benchmarks/arbiter/golden/arbiter_rr.v
+@@ -15,7 +15,7 @@
+             gnt <= 4'b0000;
+             if (req[ptr]) begin
+                 gnt[ptr] <= 1'b1;
+-                ptr      <= ptr + 2'd1;
++                ptr      <= ptr;
+             end else if (req[ptr + 2'd1]) begin
+                 gnt[ptr + 2'd1] <= 1'b1;
+                 ptr             <= ptr + 2'd2;
