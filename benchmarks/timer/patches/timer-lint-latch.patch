@@ -1,0 +1,20 @@
+--- a/benchmarks/timer/golden/timer_core.v
++++ b/benchmarks/timer/golden/timer_core.v
+@@ -7,10 +7,16 @@
+     input  wire [15:0] reload_val,
+     output reg  [15:0] count_out,
+     output wire        running,
+-    output reg         timeout
++    output reg         timeout,
++    output wire        _bug_sink
+ );
+     reg active;
++    reg latch_flag;
+ 
++    always @(*) begin
++        if (start) latch_flag = tick;
++    end
++    assign _bug_sink = latch_flag;
+     assign running = active;
+ 
+     always @(posedge clk) begin

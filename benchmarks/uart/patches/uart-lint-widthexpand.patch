@@ -1,0 +1,32 @@
+--- a/benchmarks/uart/golden/uart_tx.v
++++ b/benchmarks/uart/golden/uart_tx.v
+@@ -7,7 +7,8 @@
+     input  wire       baud_tick,
+     output reg        tx_line,
+     output wire       tx_busy,
+-    output reg        tx_done
++    output reg        tx_done,
++    output wire       _bug_sink
+ );
+     localparam IDLE  = 2'd0;
+     localparam START = 2'd1;
+@@ -17,7 +18,9 @@
+     reg [1:0] state;
+     reg [2:0] bit_idx;
+     reg [7:0] shift_reg;
++    reg [15:0] expand_reg;
+ 
++    assign _bug_sink = expand_reg[0];
+     assign tx_busy = (state != IDLE);
+ 
+     always @(posedge clk) begin
+@@ -26,7 +29,8 @@
+             bit_idx   <= 3'd0;
+             shift_reg <= 8'd0;
+             tx_line   <= 1'b1;
+-            tx_done   <= 1'b0;
++            tx_done    <= 1'b0;
++            expand_reg <= 8'h5A;
+         end else begin
+             tx_done <= 1'b0;
+             case (state)

@@ -1,0 +1,22 @@
+--- a/benchmarks/counter/golden/counter.v
++++ b/benchmarks/counter/golden/counter.v
+@@ -13,7 +13,7 @@
+         .clk(clk),
+         .reset(reset),
+         .en(en),
+-        .up(up),
++        .up(!up),
+         .count(count),
+         .wrap(wrap)
+     );
+--- a/benchmarks/counter/golden/counter_pkg.vh
++++ b/benchmarks/counter/golden/counter_pkg.vh
+@@ -1,7 +1,7 @@
+ `ifndef COUNTER_PKG_VH
+ `define COUNTER_PKG_VH
+ 
+-`define CNT_WIDTH 8
++`define CNT_WIDTH 4
+ `define CNT_MAX   8'hFF
+ 
+ `endif

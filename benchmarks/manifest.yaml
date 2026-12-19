@@ -24,6 +24,36 @@ designs:
         patch: benchmarks/fifo/patches/fifo-lint-blkseq.patch
 
       - design: fifo
+        bug_id: fifo-lint-latch
+        category: lint
+        multi_file: false
+        files:
+          - benchmarks/fifo/golden/fifo_ctrl.v
+        lint_rule: LATCH
+        expected_failing_test: none (PASS; lint-only warning on _bug_sink)
+        patch: benchmarks/fifo/patches/fifo-lint-latch.patch
+
+      - design: fifo
+        bug_id: fifo-lint-combdly
+        category: lint
+        multi_file: false
+        files:
+          - benchmarks/fifo/golden/fifo_ctrl.v
+        lint_rule: COMBDLY
+        expected_failing_test: none (PASS; lint-only warning on _bug_sink)
+        patch: benchmarks/fifo/patches/fifo-lint-combdly.patch
+
+      - design: fifo
+        bug_id: fifo-lint-widthexpand
+        category: lint
+        multi_file: false
+        files:
+          - benchmarks/fifo/golden/fifo_ctrl.v
+        lint_rule: WIDTHEXPAND
+        expected_failing_test: none (PASS; lint-only warning on _bug_sink)
+        patch: benchmarks/fifo/patches/fifo-lint-widthexpand.patch
+
+      - design: fifo
         bug_id: fifo-func-full-offbyone
         category: functional
         multi_file: false
@@ -62,6 +92,36 @@ designs:
         lint_rule: COMBDLY
         expected_failing_test: none (PASS; lint-only warning on _bug_sink)
         patch: benchmarks/uart/patches/uart-lint-combdly.patch
+
+      - design: uart
+        bug_id: uart-lint-widthexpand
+        category: lint
+        multi_file: false
+        files:
+          - benchmarks/uart/golden/uart_tx.v
+        lint_rule: WIDTHEXPAND
+        expected_failing_test: none (PASS; lint-only warning on _bug_sink)
+        patch: benchmarks/uart/patches/uart-lint-widthexpand.patch
+
+      - design: uart
+        bug_id: uart-lint-blkseq
+        category: lint
+        multi_file: false
+        files:
+          - benchmarks/uart/golden/uart_tx.v
+        lint_rule: BLKSEQ
+        expected_failing_test: none (PASS; lint-only warning on _bug_sink)
+        patch: benchmarks/uart/patches/uart-lint-blkseq.patch
+
+      - design: uart
+        bug_id: uart-lint-latch
+        category: lint
+        multi_file: false
+        files:
+          - benchmarks/uart/golden/uart_tx.v
+        lint_rule: LATCH
+        expected_failing_test: none (PASS; lint-only warning on _bug_sink)
+        patch: benchmarks/uart/patches/uart-lint-latch.patch
 
       - design: uart
         bug_id: uart-func-baud-offbyone
@@ -104,6 +164,36 @@ designs:
         patch: benchmarks/spi/patches/spi-lint-blkseq.patch
 
       - design: spi
+        bug_id: spi-lint-combdly
+        category: lint
+        multi_file: false
+        files:
+          - benchmarks/spi/golden/spi_shift.v
+        lint_rule: COMBDLY
+        expected_failing_test: none (PASS; lint-only warning on _bug_sink)
+        patch: benchmarks/spi/patches/spi-lint-combdly.patch
+
+      - design: spi
+        bug_id: spi-lint-latch
+        category: lint
+        multi_file: false
+        files:
+          - benchmarks/spi/golden/spi_shift.v
+        lint_rule: LATCH
+        expected_failing_test: none (PASS; lint-only warning on _bug_sink)
+        patch: benchmarks/spi/patches/spi-lint-latch.patch
+
+      - design: spi
+        bug_id: spi-lint-widthexpand
+        category: lint
+        multi_file: false
+        files:
+          - benchmarks/spi/golden/spi_shift.v
+        lint_rule: WIDTHEXPAND
+        expected_failing_test: none (PASS; lint-only warning on _bug_sink)
+        patch: benchmarks/spi/patches/spi-lint-widthexpand.patch
+
+      - design: spi
         bug_id: spi-func-shift-msb
         category: functional
         multi_file: false
@@ -144,6 +234,36 @@ designs:
         patch: benchmarks/timer/patches/timer-lint-widthexpand.patch
 
       - design: timer
+        bug_id: timer-lint-latch
+        category: lint
+        multi_file: false
+        files:
+          - benchmarks/timer/golden/timer_core.v
+        lint_rule: LATCH
+        expected_failing_test: none (PASS; lint-only warning on _bug_sink)
+        patch: benchmarks/timer/patches/timer-lint-latch.patch
+
+      - design: timer
+        bug_id: timer-lint-blkseq
+        category: lint
+        multi_file: false
+        files:
+          - benchmarks/timer/golden/timer_core.v
+        lint_rule: BLKSEQ
+        expected_failing_test: none (PASS; lint-only warning on _bug_sink)
+        patch: benchmarks/timer/patches/timer-lint-blkseq.patch
+
+      - design: timer
+        bug_id: timer-lint-combdly
+        category: lint
+        multi_file: false
+        files:
+          - benchmarks/timer/golden/timer_core.v
+        lint_rule: COMBDLY
+        expected_failing_test: none (PASS; lint-only warning on _bug_sink)
+        patch: benchmarks/timer/patches/timer-lint-combdly.patch
+
+      - design: timer
         bug_id: timer-func-count-up
         category: functional
         multi_file: false
@@ -163,3 +283,142 @@ designs:
         lint_rule: null
         expected_failing_test: "tb_timer: FAIL: no timeout"
         patch: benchmarks/timer/patches/timer-multifile-en-inverted.patch
+
+  counter:
+    golden_dir: benchmarks/counter/golden
+    top: counter
+    testbench: tb_counter
+    files:
+      - benchmarks/counter/golden/counter.v
+      - benchmarks/counter/golden/counter_core.v
+      - benchmarks/counter/golden/counter_pkg.vh
+    bugs:
+      - design: counter
+        bug_id: counter-lint-combdly
+        category: lint
+        multi_file: false
+        files:
+          - benchmarks/counter/golden/counter_core.v
+        lint_rule: COMBDLY
+        expected_failing_test: none (PASS; lint-only warning on _bug_sink)
+        patch: benchmarks/counter/patches/counter-lint-combdly.patch
+
+      - design: counter
+        bug_id: counter-lint-latch
+        category: lint
+        multi_file: false
+        files:
+          - benchmarks/counter/golden/counter_core.v
+        lint_rule: LATCH
+        expected_failing_test: none (PASS; lint-only warning on _bug_sink)
+        patch: benchmarks/counter/patches/counter-lint-latch.patch
+
+      - design: counter
+        bug_id: counter-lint-blkseq
+        category: lint
+        multi_file: false
+        files:
+          - benchmarks/counter/golden/counter_core.v
+        lint_rule: BLKSEQ
+        expected_failing_test: none (PASS; lint-only warning on _bug_sink)
+        patch: benchmarks/counter/patches/counter-lint-blkseq.patch
+
+      - design: counter
+        bug_id: counter-lint-widthexpand
+        category: lint
+        multi_file: false
+        files:
+          - benchmarks/counter/golden/counter_core.v
+        lint_rule: WIDTHEXPAND
+        expected_failing_test: none (PASS; lint-only warning on _bug_sink)
+        patch: benchmarks/counter/patches/counter-lint-widthexpand.patch
+
+      - design: counter
+        bug_id: counter-func-always-up
+        category: functional
+        multi_file: false
+        files:
+          - benchmarks/counter/golden/counter_core.v
+        lint_rule: null
+        expected_failing_test: "tb_counter: FAIL: count down got 7"
+        patch: benchmarks/counter/patches/counter-func-always-up.patch
+
+      - design: counter
+        bug_id: counter-multifile-width-mismatch
+        category: functional
+        multi_file: true
+        files:
+          - benchmarks/counter/golden/counter_pkg.vh
+          - benchmarks/counter/golden/counter.v
+        lint_rule: WIDTHEXPAND
+        expected_failing_test: "tb_counter: FAIL: count up got 11"
+        patch: benchmarks/counter/patches/counter-multifile-width-mismatch.patch
+
+  arbiter:
+    golden_dir: benchmarks/arbiter/golden
+    top: arbiter
+    testbench: tb_arbiter
+    files:
+      - benchmarks/arbiter/golden/arbiter.v
+      - benchmarks/arbiter/golden/arbiter_rr.v
+    bugs:
+      - design: arbiter
+        bug_id: arbiter-lint-blkseq
+        category: lint
+        multi_file: false
+        files:
+          - benchmarks/arbiter/golden/arbiter_rr.v
+        lint_rule: BLKSEQ
+        expected_failing_test: none (PASS; lint-only warning on _bug_sink)
+        patch: benchmarks/arbiter/patches/arbiter-lint-blkseq.patch
+
+      - design: arbiter
+        bug_id: arbiter-lint-widthexpand
+        category: lint
+        multi_file: false
+        files:
+          - benchmarks/arbiter/golden/arbiter_rr.v
+        lint_rule: WIDTHEXPAND
+        expected_failing_test: none (PASS; lint-only warning on _bug_sink)
+        patch: benchmarks/arbiter/patches/arbiter-lint-widthexpand.patch
+
+      - design: arbiter
+        bug_id: arbiter-lint-combdly
+        category: lint
+        multi_file: false
+        files:
+          - benchmarks/arbiter/golden/arbiter_rr.v
+        lint_rule: COMBDLY
+        expected_failing_test: none (PASS; lint-only warning on _bug_sink)
+        patch: benchmarks/arbiter/patches/arbiter-lint-combdly.patch
+
+      - design: arbiter
+        bug_id: arbiter-lint-latch
+        category: lint
+        multi_file: false
+        files:
+          - benchmarks/arbiter/golden/arbiter_rr.v
+        lint_rule: LATCH
+        expected_failing_test: none (PASS; lint-only warning on _bug_sink)
+        patch: benchmarks/arbiter/patches/arbiter-lint-latch.patch
+
+      - design: arbiter
+        bug_id: arbiter-func-fixed-prio
+        category: functional
+        multi_file: false
+        files:
+          - benchmarks/arbiter/golden/arbiter_rr.v
+        lint_rule: null
+        expected_failing_test: "tb_arbiter: FAIL: gnt1 got 0001"
+        patch: benchmarks/arbiter/patches/arbiter-func-fixed-prio.patch
+
+      - design: arbiter
+        bug_id: arbiter-multifile-mask-req
+        category: functional
+        multi_file: true
+        files:
+          - benchmarks/arbiter/golden/arbiter.v
+          - benchmarks/arbiter/golden/arbiter_rr.v
+        lint_rule: null
+        expected_failing_test: "tb_arbiter: FAIL: gnt3 got 0001"
+        patch: benchmarks/arbiter/patches/arbiter-multifile-mask-req.patch
