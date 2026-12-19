@@ -1,0 +1,22 @@
+--- a/benchmarks/arbiter/golden/arbiter.v
++++ b/benchmarks/arbiter/golden/arbiter.v
+@@ -9,7 +9,7 @@
+     arbiter_rr u_rr (
+         .clk(clk),
+         .reset(reset),
+-        .req(req),
++        .req({1'b0, req[2:0]}),
+         .gnt(gnt)
+     );
+ 
+--- a/benchmarks/arbiter/golden/arbiter_rr.v
++++ b/benchmarks/arbiter/golden/arbiter_rr.v
+@@ -22,7 +22,7 @@
+             end else if (req[ptr + 2'd2]) begin
+                 gnt[ptr + 2'd2] <= 1'b1;
+                 ptr             <= ptr + 2'd3;
+-            end else if (req[ptr + 2'd3]) begin
++            end else if (req[ptr + 2'd2]) begin
+                 gnt[ptr + 2'd3] <= 1'b1;
+                 ptr             <= ptr + 2'd0;
+             end

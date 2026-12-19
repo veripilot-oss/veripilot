@@ -1,0 +1,29 @@
+--- a/benchmarks/timer/golden/timer_core.v
++++ b/benchmarks/timer/golden/timer_core.v
+@@ -7,20 +7,25 @@
+     input  wire [15:0] reload_val,
+     output reg  [15:0] count_out,
+     output wire        running,
+-    output reg         timeout
++    output reg         timeout,
++    output wire        _bug_sink
+ );
+     reg active;
++    reg seq_flag;
+ 
++    assign _bug_sink = seq_flag;
+     assign running = active;
+ 
+     always @(posedge clk) begin
+         if (reset) begin
+             active    <= 1'b0;
++            seq_flag  <= 1'b0;
+             count_out <= 16'd0;
+             timeout   <= 1'b0;
+         end else begin
+             timeout <= 1'b0;
+             if (start && !active) begin
++                seq_flag = 1'b1;
+                 active    <= 1'b1;
+                 count_out <= reload_val;
+             end else if (active && tick) begin

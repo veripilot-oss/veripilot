@@ -1,0 +1,24 @@
+--- a/benchmarks/counter/golden/counter_core.v
++++ b/benchmarks/counter/golden/counter_core.v
+@@ -7,13 +7,18 @@
+     input  wire                  en,
+     input  wire                  up,
+     output reg  [`CNT_WIDTH-1:0] count,
+-    output wire                  wrap
++    output wire                  wrap,
++    output wire                  _bug_sink
+ );
++    reg [15:0] expand_reg;
++    assign _bug_sink = expand_reg[0];
+     assign wrap = en && ((up && count == `CNT_MAX) || (!up && count == {`CNT_WIDTH{1'b0}}));
+ 
+     always @(posedge clk) begin
+-        if (reset)
+-            count <= {`CNT_WIDTH{1'b0}};
++        if (reset) begin
++            count      <= {`CNT_WIDTH{1'b0}};
++            expand_reg <= 8'hA5;
++        end
+         else if (en) begin
+             if (up)
+                 count <= count + {{(`CNT_WIDTH-1){1'b0}}, 1'b1};

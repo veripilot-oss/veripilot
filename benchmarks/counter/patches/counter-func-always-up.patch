@@ -1,0 +1,11 @@
+--- a/benchmarks/counter/golden/counter_core.v
++++ b/benchmarks/counter/golden/counter_core.v
+@@ -18,7 +18,7 @@
+             if (up)
+                 count <= count + {{(`CNT_WIDTH-1){1'b0}}, 1'b1};
+             else
+-                count <= count - {{(`CNT_WIDTH-1){1'b0}}, 1'b1};
++                count <= count + {{(`CNT_WIDTH-1){1'b0}}, 1'b1};
+         end
+     end
+ endmodule
