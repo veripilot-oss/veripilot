@@ -1,0 +1,26 @@
+--- a/benchmarks/arbiter/golden/arbiter_rr.v
++++ b/benchmarks/arbiter/golden/arbiter_rr.v
+@@ -3,9 +3,11 @@
+     input  wire       clk,
+     input  wire       reset,
+     input  wire [3:0] req,
+-    output reg  [3:0] gnt
++    output reg  [3:0] gnt,
++    output wire       _bug_sink
+ );
+     reg [1:0] ptr;
++    reg       latch_flag;
+ 
+     always @(posedge clk) begin
+         if (reset) begin
+@@ -28,6 +30,10 @@
+             end
+         end
+     end
++    always @(*) begin
++        if (req[0]) latch_flag = req[1];
++    end
++    assign _bug_sink = latch_flag;
+ endmodule
+ `default_nettype wire
+ 

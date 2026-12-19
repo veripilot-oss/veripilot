@@ -1,0 +1,27 @@
+--- a/benchmarks/spi/golden/spi_shift.v
++++ b/benchmarks/spi/golden/spi_shift.v
+@@ -11,7 +11,8 @@
+     output reg  [7:0] data_out,
+     output wire       cs_n,
+     output wire       busy,
+-    output reg        done
++    output reg        done,
++    output wire       _bug_sink
+ );
+     localparam IDLE     = 2'd0;
+     localparam TRANSFER = 2'd1;
+@@ -21,9 +22,14 @@
+     reg [2:0] bit_cnt;
+     reg [7:0] shift_out;
+     reg [7:0] shift_in;
++    reg       latch_flag;
+ 
+     assign cs_n = (state != TRANSFER);
+     assign busy = (state != IDLE);
++    always @(*) begin
++        if (start) latch_flag = miso;
++    end
++    assign _bug_sink = latch_flag;
+     assign mosi = shift_out[7];
+ 
+     always @(posedge clk) begin

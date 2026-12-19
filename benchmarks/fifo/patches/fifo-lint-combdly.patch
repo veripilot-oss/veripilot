@@ -1,0 +1,27 @@
+--- a/benchmarks/fifo/golden/fifo_ctrl.v
++++ b/benchmarks/fifo/golden/fifo_ctrl.v
+@@ -9,10 +9,12 @@
+     output wire [ADDR_WIDTH-1:0] w_addr,
+     output wire [ADDR_WIDTH-1:0] r_addr,
+     output wire                  full,
+-    output wire                  empty
++    output wire                  empty,
++    output wire                  _bug_sink
+ );
+     reg [ADDR_WIDTH:0] write_ptr;
+     reg [ADDR_WIDTH:0] read_ptr;
++    reg                comb_dly_reg;
+ 
+     assign w_addr = write_ptr[ADDR_WIDTH-1:0];
+     assign r_addr = read_ptr[ADDR_WIDTH-1:0];
+@@ -30,6 +32,10 @@
+             read_ptr <= read_ptr + 1'b1;
+     end
+ 
++    always @(*) begin
++        comb_dly_reg <= w_en;
++    end
++    assign _bug_sink = comb_dly_reg;
+     assign empty = (write_ptr == read_ptr);
+     assign full  = (read_ptr == {~write_ptr[ADDR_WIDTH], write_ptr[ADDR_WIDTH-1:0]});
+ endmodule
