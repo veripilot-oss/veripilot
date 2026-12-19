@@ -238,6 +238,127 @@ def fix_design(design_result, examples_dir, out_dir, rules, regress=True, requir
     return result
 
 
+def _project_fns(proj):
+    """(lint_fn, test_fn) for a core.Project, using the project-level lint and regress functions."""
+    from lint.project import lint_fn
+    opts = proj.lint_options()
+    testbench, sources = list(proj.testbench), list(proj.sources)
+    include_dirs, defines = list(proj.include_dirs), dict(proj.defines)
+
+    def lint_impl(files):
+        return lint_fn(files, **opts)
+
+    def test_impl(files):
+        return _regress.test_fn(files, testbench=testbench, top=proj.testbench_top,
+                                include_dirs=include_dirs, defines=defines, sources=sources)
+
+    return lint_impl, test_impl
+
+
+def _pairs(findings):
+    """{(rule, file)} of a list of (rule, file, line) findings."""
+    return {(r, f) for r, f, _ in findings}
+
+
+def fix_project(proj, rules, out_dir=None, regress=True, require_pass=False,
+                lint_impl=None, test_impl=None):
+    """Apply rules to a whole project (any number of files). Same contract as fix_design.
+
+    proj needs: name, files, editable, lint_options() and, when regress is on, the
+    testbench, testbench_top, sources, include_dirs and defines that regress.runner.test_fn
+    takes. Only files in proj.editable are ever changed, never a testbench.
+
+    lint_impl(files) -> [(rule, file, line)] and test_impl(files) -> "PASS" | "FAIL" |
+    "TIMEOUT" | "NOT BUILDABLE" default to the real project lint and regress runner;
+    pass others to test without Verilator.
+
+    Each fix is tried for one (rule, file) at a time and judged by _judge on the whole
+    project, so a bad fix in one file is reverted without touching the others. Rows use
+    the file key as `file` and 1-based lines. The result has `fixed_files` ({key: text}
+    for the files that changed) and `fixed_lines` ({key: [lines]}). With out_dir the changed
+    files are written to out_dir/<name>/<key>; the originals are never edited.
+    """
+    regress = regress or require_pass
+    if lint_impl is None or (regress and test_impl is None):
+        default_lint, default_test = _project_fns(proj)
+        lint_impl = lint_impl or default_lint
+        test_impl = test_impl or default_test
+    name = proj.name
+    editable = list(proj.editable)
+    files = dict(proj.files)
+
+    cur_findings = lint_impl(files)
+    rules_before = sorted({r for r, _, _ in cur_findings})
+    tb_cur = test_impl(files) if regress else None
+    attempts, fixed_lines = [], {}
+
+    for rule in rules:
+        for key in editable:
+            # re-read the findings for every file: an earlier kept fix may have moved them
+            lines = [ln for r, f, ln in cur_findings if f == key and r in rule.RULES]
+            if not lines:
+                continue
+            new_text, fixed = rule.fix_source(files[key], lines)
+            if not fixed or new_text == files[key]:
+                continue
+            trial = dict(files)
+            trial[key] = new_text
+            after_findings = lint_impl(trial)
+            new_warnings = _pairs(after_findings) - _pairs(cur_findings)
+            if getattr(rule, "PARTIAL", False):
+                n_before = sum(1 for r, f, _ in cur_findings if f == key and r in rule.CLEARED_RULES)
+                n_after = sum(1 for r, f, _ in after_findings if f == key and r in rule.CLEARED_RULES)
+                lint_ok = n_after <= n_before - len(fixed) and not new_warnings
+            else:
+                lint_ok = (not any(f == key and r in rule.CLEARED_RULES for r, f, _ in after_findings)
+                           and not new_warnings)
+            tb_new = test_impl(trial) if (regress and lint_ok) else None
+            verified, keep, note = _judge(lint_ok, regress, tb_cur, tb_new)
+            rule_name = sorted(rule.RULES)[0]
+            for line, b, a in _hunks(files[key], new_text, lines):
+                row = {"design": name, "rule": rule_name, "file": key, "line": line,
+                       "before": b, "after": a, "verified": verified, "note": note}
+                if regress:
+                    row["regression_before"] = tb_cur
+                    if tb_new is not None:
+                        row["regression_after"] = tb_new
+                attempts.append(row)
+            if keep:
+                files = trial
+                cur_findings = after_findings
+                fixed_lines.setdefault(key, set()).update(fixed)
+                if regress:
+                    tb_cur = tb_new
+
+    changed = {k: t for k, t in files.items() if t != proj.files[k]}
+    result = {"design": name, "fixed_lines": {k: sorted(v) for k, v in sorted(fixed_lines.items())},
+              "attempts": attempts, "rules_before": rules_before, "fixed_files": {}}
+    if regress:
+        result["testbench"] = tb_cur
+    if not attempts:
+        result["status"] = "nothing to fix"
+        return result
+    if not changed:
+        result.update(status="reverted", rules_after=rules_before)
+        return result
+
+    result["rules_after"] = sorted({r for r, _, _ in cur_findings})
+    if require_pass and tb_cur != "PASS":
+        result["status"] = "reverted"
+        return result
+    result["status"] = "kept"
+    result["fixed_files"] = changed
+    if out_dir is not None:
+        base = (Path(out_dir) / name).resolve()
+        for key, text in changed.items():
+            dest = (base / key).resolve()
+            if base != dest and base not in dest.parents:
+                raise ValueError(f"file key escapes out_dir: {key!r}")
+            dest.parent.mkdir(parents=True, exist_ok=True)
+            dest.write_text(text, encoding="utf-8", newline="\n")
+    return result
+
+
 def _now():
     return datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
 
