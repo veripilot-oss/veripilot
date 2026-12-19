@@ -130,3 +130,18 @@ stores it in the row as `explanation: {"text", "source", "note"}`. It is advice 
 label, runs and failures are decided by the simulator before the explainer runs and are
 never changed. If the explainer is missing, returns nothing or raises, the row is written
 without an explanation.
+
+## Labels from the regression reruns (`--from-results`)
+
+`python -m triage.runner --from-results results/results.json [--explain]` labels failures from
+the per-seed rows the regression runner already wrote (`regression.tests`), for one-file and
+multi-file designs alike, without rebuilding anything:
+
+- every seed of a `(design, test)` failed: `repeatable`
+- some seeds failed: `flaky`
+- no seed failed: not listed (a stale failure label is removed)
+
+A later row for the same seed replaces an earlier one. Only the `triage` section is rewritten.
+With `--explain`, the suggestion sees every file of the design from `core.project.load_project`
+under its full repo-relative key (`examples/uart/rtl/uart_tx.v`), plus a per-seed summary. It
+never changes a label or a count.
