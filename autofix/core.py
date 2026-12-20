@@ -401,8 +401,25 @@ def main(argv=None, rules=None):
                     help="skip the testbench: fixes are kept on a clean re-lint but never `verified`")
     ap.add_argument("--require-pass", action="store_true",
                     help="strict mode: delete the fixed file unless the final testbench prints PASS")
+    ap.add_argument("--project", metavar="PATH",
+                    help="fix one project (a veripilot.toml, its folder, or an examples/<name> folder) of any number of files")
+    ap.add_argument("--benchmark", action="store_true",
+                    help="run the loop over every bug in benchmarks/manifest.yaml and report the result per bug")
+    ap.add_argument("--design", help="with --benchmark: only this design")
+    ap.add_argument("--bug", help="with --benchmark: only this bug id")
+    ap.add_argument("--benchmark-out", default="results/benchmark.json",
+                    help="with --benchmark: where to write the per-bug report")
     args = ap.parse_args(argv)
     rules = rules or all_rules()
+
+    if args.benchmark and args.project:
+        ap.error("--benchmark and --project cannot be used together")
+    if args.benchmark:
+        from autofix.benchmark import cli_benchmark
+        return cli_benchmark(args, rules)
+    if args.project:
+        from autofix.benchmark import cli_project
+        return cli_project(args, rules)
 
     lint_json = Path(args.lint)
     if lint_json.exists():
