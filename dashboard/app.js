@@ -182,7 +182,8 @@ const ERROR_PENALTY = 10, WARNING_PENALTY = 2;
 
 function designHealth(doc, d) {
   const comp = {};
-  if (doc.lint) {
+  // like health/score.py lint_score: no warnings list means lint is not measured
+  if (doc.lint && Array.isArray(doc.lint.warnings)) {
     const w = byDesign(rows(doc, "lint", "warnings"), d);
     const errors = w.filter((x) => x.severity === "error").length;
     comp.lint = Math.max(0, Math.min(100, 100 - ERROR_PENALTY * errors - WARNING_PENALTY * (w.length - errors)));
@@ -359,6 +360,18 @@ function designsSection(doc) {
     det.append(sum, detailPanel(doc, d));
     box.append(det);
   });
+  // fix-log records that match no design are shown here, not dropped
+  const loose = fixLog ? fixLog.recs.filter((r) => designOfFix(doc, r) === null) : [];
+  if (loose.length) {
+    const det = el("details", { cls: "design unassigned" });
+    const sum = el("summary");
+    sum.append(el("span", { cls: "dname", text: "Unassigned" }),
+      el("div", { cls: "pending", text: plural(loose.length, "fix attempt", "fix attempts") + " whose file matches no design" }));
+    const panel = el("div", { cls: "panel" });
+    panel.append(fixCards(loose));
+    det.append(sum, panel);
+    box.append(det);
+  }
   sec.append(box);
   return sec;
 }

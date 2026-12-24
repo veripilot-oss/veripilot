@@ -85,3 +85,23 @@ def test_files_are_shown_as_full_repo_relative_keys():
         assert "split(\"/\")" not in body and ".pop()" not in body
     assert "`${x.file}:${x.line}`" in _func("detailPanel")
     assert 'r.file || "?"' in _func("fixCards")
+
+
+def test_lint_without_warnings_list_is_not_measured_like_health_score():
+    from health import score
+    # Python: lint with no `warnings` is skipped, so only regression counts
+    doc = {"lint": {"verilator_version": "5.034"},
+           "regression": {"tests": [{"design": "fifo", "test": "t", "status": "pass"},
+                                    {"design": "fifo", "test": "t", "status": "fail"}]}}
+    assert score.compute_health(doc)["score"] == 50.0
+    # JS: the same guard, so it does not count lint as 100
+    fn = _func("designHealth")
+    assert "Array.isArray(doc.lint.warnings)" in fn
+
+
+def test_fix_log_record_with_unknown_key_goes_to_unassigned():
+    fn = _func("designOfFix")
+    assert "return null" in fn or "? m[1] : null" in fn       # unknown key -> null
+    sec = _func("designsSection")
+    assert "designOfFix(doc, r) === null" in sec and '"Unassigned"' in sec
+    assert "fixCards(loose)" in sec
