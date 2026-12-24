@@ -12,7 +12,7 @@ import pytest
 
 from autofix import core as _core
 from core.project import load_project
-from lint.linter import (build_lint_section, lint_design, lint_project_findings, run_all_lint,
+from lint.linter import (build_lint_section, find_repo_root, lint_design, lint_project_findings, run_all_lint,
                          write_lint_section)
 
 REPO = Path(__file__).resolve().parent.parent
@@ -44,6 +44,7 @@ def _write(path, text):
 @pytest.fixture
 def examples(tmp_path):
     """tmp/examples/uart (manifest, 3 sources, a header, a testbench) and a copy of fifo."""
+    (tmp_path / ".git").mkdir()  # tmp_path is the repo root of this fixture
     ex = tmp_path / "examples"
     u = ex / "uart"
     _write(u / "rtl" / "uart_top.sv", TOP)
@@ -136,3 +137,32 @@ def test_real_multifile_uart_from_benchmarks(tmp_path):
     assert keys <= set(proj.sources), keys
     # outside the repo, keys are relative to the manifest folder (core.project rule)
     assert ("WIDTHEXPAND", "rtl/uart_tx.v", n + 1) in {(f["rule"], f["key"], f["line"]) for f in found}
+
+
+def test_repo_root_is_found_from_git_not_guessed(tmp_path):
+    # examples two levels below the repo: the old guess (examples_dir.parent) would be wrong
+    (tmp_path / ".git").mkdir()
+    deep = tmp_path / "work" / "examples" / "uart"
+    deep.mkdir(parents=True)
+    assert find_repo_root(deep) == tmp_path.resolve()
+
+
+def test_no_repo_root_is_a_clear_error(tmp_path, monkeypatch):
+    import lint.linter as L
+    d = tmp_path / "examples" / "uart"
+    _write(d / "veripilot.toml", MANIFEST)
+    monkeypatch.setattr(L, "find_repo_root", lambda p: (_ for _ in ()).throw(
+        ValueError(f"cannot find the repo root for {p}")))
+    with pytest.raises(ValueError, match="repo root"):
+        lint_design("uart", tmp_path / "examples")
+
+
+def test_explicit_repo_root_is_used(tmp_path, monkeypatch):
+    import core.project as CP
+    seen = {}
+    monkeypatch.setattr(CP, "load_project", lambda *a, **k: seen.update(k) or (_ for _ in ()).throw(StopIteration))
+    d = tmp_path / "examples" / "uart"
+    _write(d / "veripilot.toml", MANIFEST)
+    with pytest.raises(StopIteration):
+        lint_design("uart", tmp_path / "examples", repo_root=tmp_path)
+    assert seen["repo_root"] == tmp_path

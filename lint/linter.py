@@ -165,10 +165,22 @@ def lint_project_findings(project):
     return findings
 
 
-def lint_design(design_name, examples_dir, project=None):
+def find_repo_root(path):
+    """The nearest folder at or above path that holds a .git entry; ValueError naming path if none."""
+    start = Path(path).resolve()
+    for d in (start, *start.parents):
+        if (d / ".git").exists():
+            return d
+    raise ValueError(f"cannot find the repo root for {start}: no .git at or above it; "
+                     f"pass repo_root= explicitly")
+
+
+def lint_design(design_name, examples_dir, project=None, repo_root=None):
     """Lint one design: examples_dir/<name> in the one-file layout or with a veripilot.toml.
 
     project: an already loaded core.project.Project (skips loading).
+    repo_root: root that project keys are relative to; default: this repo when the design is
+    inside it, else the nearest folder above the design with a .git (clear error if none).
     """
     from core.project import load_project
 
@@ -177,7 +189,8 @@ def lint_design(design_name, examples_dir, project=None):
         has_manifest = (d_dir / "veripilot.toml").is_file()
         if not has_manifest and not (d_dir / "buggy" / f"{design_name}.v").exists():
             raise FileNotFoundError(f"Buggy file not found: {d_dir / 'buggy' / f'{design_name}.v'}")
-        repo_root = None if _inside(d_dir, REPO_ROOT) else Path(examples_dir).resolve().parent
+        if repo_root is None and not _inside(d_dir, REPO_ROOT):
+            repo_root = find_repo_root(d_dir)
         project = load_project(d_dir, variant="buggy", repo_root=repo_root)
     findings = lint_project_findings(project)
 
@@ -196,7 +209,7 @@ def lint_design(design_name, examples_dir, project=None):
     }
 
 
-def run_all_lint(examples_dir="examples", output_path="results/lint.json"):
+def run_all_lint(examples_dir="examples", output_path="results/lint.json", repo_root=None):
     v_ver = get_verilator_version()
     designs = []
     total_planted = 0
@@ -205,7 +218,7 @@ def run_all_lint(examples_dir="examples", output_path="results/lint.json"):
     p_examples = Path(examples_dir)
     for d in sorted(p_examples.iterdir()):
         if d.is_dir() and ((d / "buggy" / f"{d.name}.v").exists() or (d / "veripilot.toml").is_file()):
-            res = lint_design(d.name, examples_dir)
+            res = lint_design(d.name, examples_dir, repo_root=repo_root)
             designs.append(res)
             total_planted += res["planted"]
             total_detected += res["detected"]
