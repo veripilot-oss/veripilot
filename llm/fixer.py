@@ -76,6 +76,13 @@ def judge(target: Tuple[str, str], before: Counter, after: Counter, tb_before: s
                       f"(before: {tb_before}), so not verified. Kept as progress.")
 
 
+def exact_lines(files: Mapping[str, str], path: str, line: int, radius: int = 3) -> str:
+    """The lines around `line` as quoted text, so indentation can be counted character by character."""
+    lines = files[path].splitlines()
+    lo, hi = max(1, line - radius), min(len(lines), line + radius)
+    return "\n".join(f"{i}: {lines[i - 1]!r}" for i in range(lo, hi + 1))
+
+
 def _log(path, record: dict) -> None:
     if not path:
         return
@@ -145,7 +152,11 @@ def fix_warning(
         if res.ok:
             break
         base.verdict, base.note, base.diff = BAD_PATCH, f"The diff was rejected: {res.error}.", diff
-        extra = f"\n\nYour previous diff was rejected: {res.error}. Reply with a corrected unified diff only."
+        extra = (f"\n\nYour previous diff was rejected: {res.error}.\n"
+                 f"The exact text of {wfile} around line {line}, one line per row, in quotes "
+                 f"(count the leading spaces; copy every '-' and context line exactly):\n"
+                 f"{exact_lines(files, wfile, line)}\n"
+                 f"Reply with a corrected unified diff only, with a real @@ -start,count +start,count @@ header.")
     else:
         return done(base, {"system": system, "user": sent, "reply": reply, "diff": diff})
 

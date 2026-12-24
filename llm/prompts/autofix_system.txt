@@ -6,6 +6,7 @@ Rules:
 - You may change only the files shown. Do not create, delete or rename files.
 - Answer with ONE unified diff and nothing else: no explanation, no prose.
 - Use the exact file paths shown in the FILE headers: "--- path" and "+++ path".
-- Each hunk starts with "@@ -start,count +start,count @@". Copy context lines exactly, including spaces.
+- Each hunk starts with "@@ -start,count +start,count @@", never a bare "@@". Include 2 or 3 unchanged context lines before and after the change.
+- Copy every context line and every "-" line exactly, character for character, including the leading spaces of that line (do not re-indent it).
 - The files are shown with a line-number prefix like "12| ". That prefix is NOT part of the file: never put it in the diff.
 - If you cannot fix it safely, answer with the single word: NOFIX

@@ -22,15 +22,22 @@ def example_project(name: str, examples_dir: str = "examples") -> Tuple[Dict[str
 
 
 def example_fns(name: str, key: str, examples_dir: str = "examples", workdir: str = ""):
-    """Return (lint_fn, test_fn) that run real Verilator on the one-file example."""
-    work = Path(workdir) if workdir else Path(tempfile.mkdtemp(prefix="vp_llm_"))
+    """Return (lint_fn, test_fn) that run real Verilator on the one-file example.
+
+    Without workdir every call works in a temporary folder that is removed afterwards.
+    """
+    def run_in_work(fn):
+        if workdir:
+            return fn(Path(workdir))
+        with tempfile.TemporaryDirectory(prefix="vp_llm_") as tmp:
+            return fn(Path(tmp))
 
     def lint_fn(files):
         text = files[key]
-        return [(rule, key, line) for rule, line in core.lint_text(text, work / "lint", name)]
+        return run_in_work(lambda work: [(rule, key, line) for rule, line in core.lint_text(text, work / "lint", name)])
 
     def test_fn(files):
-        return core._tb_of(files[key], name, examples_dir, work / "tb")
+        return run_in_work(lambda work: core._tb_of(files[key], name, examples_dir, work / "tb"))
 
     return lint_fn, test_fn
 

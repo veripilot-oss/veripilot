@@ -66,3 +66,23 @@ def test_project_fns_drive_the_fixer_end_to_end():
                                 lint_fn=lint_fn, test_fn=test_fn, complete_fn=reply)
     assert atts[0].verdict == "verified" and "unused_w" not in final["rtl/top.v"]
     assert final["tb/tb_top.v"] == files["tb/tb_top.v"]
+
+
+def test_example_fns_leave_no_temp_folder_behind(tmp_path, monkeypatch):
+    import tempfile
+    from pathlib import Path
+    made = []
+    real = tempfile.TemporaryDirectory
+
+    class Spy(real):
+        def __init__(self, *a, **k):
+            super().__init__(*a, **k)
+            made.append(Path(self.name))
+
+    monkeypatch.setattr(adapters.tempfile, "TemporaryDirectory", Spy)
+    monkeypatch.setattr(adapters.core, "lint_text", lambda text, work, name: [("BLKSEQ", 3)])
+    monkeypatch.setattr(adapters.core, "_tb_of", lambda text, name, ex, work: "PASS")
+    lint_fn, test_fn = adapters.example_fns("fifo", "examples/fifo/buggy/fifo.v")
+    assert lint_fn({"examples/fifo/buggy/fifo.v": "x"}) == [("BLKSEQ", "examples/fifo/buggy/fifo.v", 3)]
+    assert test_fn({"examples/fifo/buggy/fifo.v": "x"}) == "PASS"
+    assert len(made) == 2 and not any(p.exists() for p in made)

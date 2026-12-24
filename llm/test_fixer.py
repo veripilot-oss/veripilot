@@ -180,3 +180,23 @@ def test_explain_returns_labelled_suggestion_and_none_without_llm():
     assert "suggestion" in out["note"].lower()
     assert "FAIL: expected 16" in seen["p"] and "repeatable" in seen["p"]
     assert explain_failure("t", "x", {}, "flaky", lambda p, **k: None) is None
+
+
+# ---- a rejected diff gets the exact lines back, so the model can fix its indentation ----
+def test_rejected_diff_gets_the_exact_lines_on_the_retry():
+    wrong = GOOD.replace("-    r = r + 1;", "-        r = r + 1;")  # model re-indented the removed line
+    prompts = []
+
+    def complete(prompt, **kw):
+        prompts.append(prompt)
+        return wrong if len(prompts) == 1 else GOOD
+
+    a = run(complete)
+    assert len(prompts) == 2 and a.tries == 2 and a.verdict == fixer.VERIFIED
+    assert "'    r = r + 1;'" in prompts[1] and "4: " in prompts[1] and "rejected" in prompts[1]
+    assert "'    r = r + 1;'" not in prompts[0]
+
+
+def test_exact_lines_quotes_the_text_with_its_indentation():
+    out = fixer.exact_lines(FILES, "rtl/cnt.v", 4, radius=1)
+    assert out.splitlines() == ["3: '  always @(posedge clk) begin'", "4: '    r = r + 1;'", "5: '    q <= r;'"]
