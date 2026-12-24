@@ -122,3 +122,47 @@ def test_cli_from_results(tmp_path, capsys):
     assert runner.main(["--from-results", str(p)]) == 0
     assert "label=flaky" in capsys.readouterr().out
     assert json.loads(p.read_text(encoding="utf-8"))["triage"]["labels"][0]["label"] == "flaky"
+
+
+def _capture_files(seen):
+    def fake(test, log, files, label, **kw):
+        seen["files"] = dict(files)
+        return {"text": "x", "source": "llm", "note": "advice"}
+    return fake
+
+
+def test_variant_is_passed_through_to_the_files_triage_reads(tmp_path):
+    from core.project import load_project
+    p = _results(tmp_path, [_t("fifo", "tb_fifo", 1, "fail")])
+    seen = {}
+    runner.triage_from_results(p, explain=True, explain_fn=_capture_files(seen), variant="golden")
+    golden = dict(load_project(runner.REPO_ROOT / "examples" / "fifo", variant="golden",
+                               repo_root=runner.REPO_ROOT).files)
+    assert seen["files"] == golden
+    assert all("/golden/" in k for k in seen["files"] if k.endswith("fifo.v") and "tb_" not in k)
+
+
+def test_any_load_error_falls_back_and_is_logged(tmp_path, monkeypatch, capsys):
+    import core.project as cp
+
+    def bad(*a, **k):
+        raise KeyError("top")
+
+    monkeypatch.setattr(cp, "load_project", bad)
+    p = _results(tmp_path, [_t("uart", "tb_uart", 1, "fail")])
+    seen = {}
+    rows = runner.triage_from_results(p, explain=True, explain_fn=_capture_files(seen))
+    assert rows[0]["label"] == "repeatable" and seen["files"] == {}
+    err = capsys.readouterr().err
+    assert "uart" in err and "KeyError" in err and "top" in err
+
+
+def test_keyboard_interrupt_is_not_swallowed(monkeypatch):
+    import core.project as cp
+
+    def stop(*a, **k):
+        raise KeyboardInterrupt
+
+    monkeypatch.setattr(cp, "load_project", stop)
+    with pytest.raises(KeyboardInterrupt):
+        runner.project_files("uart")

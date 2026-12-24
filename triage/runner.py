@@ -326,7 +326,9 @@ def project_files(design: str, root: Path = REPO_ROOT, variant: str = "buggy") -
         from core.project import load_project
         return dict(load_project(Path(root) / "examples" / design, variant=variant,
                                  repo_root=Path(root)).files)
-    except (ImportError, OSError, ValueError):
+    except Exception as err:  # a bad project must not crash triage; KeyboardInterrupt still stops it
+        print(f"warning: triage: cannot load files of {design} ({variant}): "
+              f"{type(err).__module__}.{type(err).__name__}: {err}", file=sys.stderr)
         return {}
 
 
@@ -338,11 +340,12 @@ def triage_from_results(
     complete_fn=None,
     files_for=None,
     write: bool = True,
+    variant: str = "buggy",
 ) -> list[dict]:
     """Label failures from the `regression` section of results_path and write the `triage` section.
 
     No simulator is run. files_for(design) -> {key: text} supplies files for the optional
-    suggestion (default: project_files). The suggestion never changes a label or a count.
+    suggestion (default: project_files of `variant`, the variant the results came from). The suggestion never changes a label or a count.
     """
     path = Path(results_path)
     try:
@@ -353,7 +356,7 @@ def triage_from_results(
     rows = labels_from_regression(tests)
     if explain:
         fn = explain_fn or _default_explain_fn()
-        files_for = files_for or project_files
+        files_for = files_for or (lambda d: project_files(d, variant=variant))
         kwargs = {"complete_fn": complete_fn} if complete_fn is not None else {}
         for row in rows:
             add_explanation(row, _seed_summary(tests, row["design"], row["test"]),
@@ -371,7 +374,8 @@ def main(argv: list[str] | None = None) -> int:
     p = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     p.add_argument("design", nargs="?", default="fifo", help="Target design name (e.g. fifo, spi, timer)")
     p.add_argument("--test", default=None, help="Specific testbench module/file name")
-    p.add_argument("--variant", default="golden", choices=["golden", "buggy"], help="RTL variant to test")
+    p.add_argument("--variant", default=None, choices=["golden", "buggy"],
+                   help="RTL variant (default: golden; with --from-results: buggy)")
     p.add_argument("--seeds", type=int, nargs="+", default=[1, 2, 3, 4, 5], help="Random seeds to evaluate")
     p.add_argument("--explain", action="store_true",
                    help="Add an optional plain-language suggestion (advice only; never changes the label)")
@@ -382,7 +386,8 @@ def main(argv: list[str] | None = None) -> int:
     args = p.parse_args(argv)
     if args.from_results is not None:
         try:
-            rows = triage_from_results(args.from_results, explain=args.explain)
+            rows = triage_from_results(args.from_results, explain=args.explain,
+                                       variant=args.variant or "buggy")
         except RuntimeError as e:
             print(f"error: {e}", file=sys.stderr)
             return 2
@@ -394,7 +399,7 @@ def main(argv: list[str] | None = None) -> int:
         res = triage_test(
             design=args.design,
             test_name=args.test,
-            variant=args.variant,
+            variant=args.variant or "golden",
             seeds=args.seeds,
             out_path=args.out,
             explain=args.explain,
