@@ -291,7 +291,10 @@ class TestCoverageAdvisor(unittest.TestCase):
                 newline="\n",
             )
 
+            seen_cmds = []
+
             def fake_run(cmd, cwd=None, capture_output=None, text=None, timeout=None):
+                seen_cmds.append(list(cmd))
                 if "--coverage" in cmd:
                     return subprocess.CompletedProcess(cmd, 0, "", "")
                 if "--annotate" in cmd:
@@ -311,8 +314,21 @@ class TestCoverageAdvisor(unittest.TestCase):
                 cov_rep = run_project_coverage(proj)
 
             self.assertEqual(cov_rep["name"], "uart")
+            self.assertEqual(cov_rep["variant"], "manifest")
+            # Confirm Written.build_args[0] == "--binary" contract and "--coverage" placement
+            verilator_build_cmd = seen_cmds[0]
+            bin_idx = verilator_build_cmd.index("--binary")
+            self.assertEqual(verilator_build_cmd[bin_idx + 1], "--coverage")
             self.assertEqual(len(cov_rep["uncovered_by_file"]["rtl/uart_tx.sv"]), 1)
             self.assertEqual(cov_rep["bins"]["uncovered_by_file"]["rtl/uart_tx.sv"][0]["file"], "rtl/uart_tx.sv")
+
+            # Verify example directory defaults to golden and allows explicit buggy override
+            repo_root = Path(__file__).resolve().parent.parent
+            with patch("coverage_advisor.advisor.subprocess.run", side_effect=fake_run):
+                fifo_default = run_project_coverage(repo_root / "examples" / "fifo")
+                fifo_buggy = run_project_coverage(repo_root / "examples" / "fifo", variant="buggy")
+            self.assertEqual(fifo_default["variant"], "golden")
+            self.assertEqual(fifo_buggy["variant"], "buggy")
 
             # Verify multi-file results.json validates and feeds health score cleanly
             res_path = root / "results.json"
@@ -373,8 +389,61 @@ class TestCoverageAdvisor(unittest.TestCase):
             )
             rep = run_project_coverage(load_project(uart))
             self.assertEqual(rep["name"], "uart")
+            self.assertEqual(rep["variant"], "manifest")
             self.assertIn("rtl/uart_tx.sv", rep["uncovered_by_file"])
             self.assertTrue(any(u["file"] == "rtl/uart_tx.sv" for u in rep["uncovered"]))
+
+    def test_single_file_fifo_and_multifile_benchmark_uart_verilator(self):
+        from benchmarks.loader import load_benchmark
+        from coverage_advisor.advisor import run_design_coverage
+        from regress import runner as reg_runner
+
+        try:
+            if reg_runner.verilator_version() != reg_runner.REQUIRED_VERILATOR:
+                self.skipTest("Verilator 5.034 not available")
+        except Exception:
+            self.skipTest("Verilator 5.034 not available")
+
+        repo_root = Path(__file__).resolve().parent.parent
+        # Single-file regression check: per-file counts match single-file run_design_coverage
+        single = run_design_coverage("fifo", repo_root)
+        proj_single = run_project_coverage(repo_root / "examples" / "fifo")
+        self.assertEqual(proj_single["variant"], "golden")
+        self.assertEqual(proj_single["covered_percent"], single["covered_percent"])
+        self.assertEqual(len(proj_single["uncovered"]), len(single["uncovered"]))
+        self.assertEqual(
+            sum(v["uncovered_count"] for v in proj_single["files"].values()),
+            len(single["uncovered"]),
+        )
+
+        # Multi-file benchmark (Harish's benchmarks/uart) via benchmarks.loader
+        uart_files = load_benchmark("uart")
+        tb_rel = "benchmarks/uart/golden/tb_uart.v"
+        uart_files[tb_rel] = (repo_root / tb_rel).read_text(encoding="utf-8")
+        rep = run_project_coverage(
+            {
+                "name": "uart",
+                "files": uart_files,
+                "sources": [
+                    "benchmarks/uart/golden/uart.v",
+                    "benchmarks/uart/golden/uart_baud.v",
+                    "benchmarks/uart/golden/uart_tx.v",
+                ],
+                "include_dirs": ["benchmarks/uart/golden"],
+                "testbench": [tb_rel],
+                "testbench_top": "tb_uart",
+                "top": "tb_uart",
+            }
+        )
+        self.assertEqual(set(rep["uncovered_by_file"].keys()), {
+            "benchmarks/uart/golden/uart.v",
+            "benchmarks/uart/golden/uart_baud.v",
+            "benchmarks/uart/golden/uart_tx.v",
+        })
+        self.assertEqual(
+            sum(v["uncovered_count"] for v in rep["files"].values()),
+            len(rep["uncovered"]),
+        )
 
 
 if __name__ == "__main__":

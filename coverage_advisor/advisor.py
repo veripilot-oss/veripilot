@@ -222,7 +222,7 @@ def _map_cov_file_key(
             rel = Path(raw_file).resolve().relative_to(repo_root.resolve()).as_posix()
             if rel in known_keys or not known_keys:
                 return rel
-        except Exception:
+        except (ValueError, OSError):
             pass
     base = PurePosixPath(norm).name
     matches = [k for k in known_keys if PurePosixPath(k).name == base]
@@ -236,7 +236,12 @@ def parse_coverage_dat(
     source_files: Sequence[str] | Mapping[str, Any] | None = None,
     repo_root: Path | None = None,
 ) -> dict[str, Any]:
-    """Parse Verilator raw coverage.dat bins and group uncovered bins by results.json file key."""
+    """Parse Verilator raw coverage.dat bins and group uncovered bins by results.json file key.
+
+    Note: ``coverage.dat`` contains all Verilator coverage bins (``v_line``, ``v_branch``,
+    ``v_toggle``, etc.), so ``total_bins`` here can differ from ``parse_multi_file_coverage``
+    (which counts annotated source lines after ``is_declaration_line`` filtering).
+    """
     known_keys: list[str] = (
         [str(k).replace("\\", "/") for k in source_files.keys()]
         if isinstance(source_files, Mapping)
@@ -253,6 +258,7 @@ def parse_coverage_dat(
         for k in known_keys
     }
     uncovered_bins: list[dict[str, Any]] = []
+    by_kind: dict[str, dict[str, int]] = {}
     total_bins = 0
     covered_bins = 0
 
@@ -264,6 +270,7 @@ def parse_coverage_dat(
             "uncovered_bins": [],
             "uncovered_by_file": {k: [] for k in known_keys},
             "files": per_file,
+            "by_kind": by_kind,
         }
 
     rec_re = re.compile(r"^C\s+'([^']*)'\s+(\d+)\s*$")
@@ -290,14 +297,17 @@ def parse_coverage_dat(
                 "uncovered_bins": [],
             },
         )
+        bin_kind = meta.get("t") or meta.get("page", "").split("/", 1)[0] or "line"
+        kind_entry = by_kind.setdefault(bin_kind, {"covered": 0, "total": 0})
+        kind_entry["total"] += 1
         entry["total_bins"] += 1
         total_bins += 1
         if hits > 0:
+            kind_entry["covered"] += 1
             entry["covered_bins"] += 1
             covered_bins += 1
         else:
             line_no = int(meta["l"]) if meta.get("l", "").isdigit() else 0
-            bin_kind = meta.get("t") or meta.get("page", "").split("/", 1)[0] or "line"
             item = {
                 "file": file_key,
                 "line": line_no,
@@ -323,6 +333,7 @@ def parse_coverage_dat(
         "uncovered_bins": uncovered_bins,
         "uncovered_by_file": {k: list(v["uncovered_bins"]) for k, v in per_file.items()},
         "files": per_file,
+        "by_kind": by_kind,
     }
 
 
@@ -457,21 +468,42 @@ def _proj_get(project: Any, key: str, default: Any = None) -> Any:
     return getattr(project, key, default)
 
 
-def _try_load_project(target: Any):
-    """Load target with core.load_project when it is a veripilot.toml, manifest dir, or example dir."""
+def _try_load_project(target: Any, variant: str | None = None) -> tuple[Any, str | None]:
+    """Load target with core.load_project when it is a veripilot.toml, manifest dir, or example dir.
+
+    Coverage is measured against the working ``golden`` variant by default when ``target``
+    is an ``examples/<name>`` directory (falling back to ``buggy`` only if ``golden`` is
+    absent), unless ``variant`` is explicitly requested. Returns ``(project_or_none, variant_label)``.
+    """
     if not isinstance(target, (str, Path)):
-        return None
+        return None, None
     try:
         from core.project import MANIFEST_NAME, load_project
     except ImportError:
-        return None
+        return None, None
     p = Path(target)
     if (p.is_file() and p.name == MANIFEST_NAME) or (p.is_dir() and (p / MANIFEST_NAME).is_file()):
-        return load_project(p)
+        return load_project(p), "manifest"
     if p.is_dir() and ((p / "golden" / f"{p.name}.v").is_file() or (p / "buggy" / f"{p.name}.v").is_file()):
-        variant = "golden" if (p / "golden" / f"{p.name}.v").is_file() else "buggy"
-        return load_project(p, variant=variant)
-    return None
+        chosen = variant or ("golden" if (p / "golden" / f"{p.name}.v").is_file() else "buggy")
+        return load_project(p, variant=chosen), chosen
+    return None, None
+
+
+def _infer_project_variant(project: Any, explicit_variant: str | None = None) -> str:
+    if explicit_variant:
+        return explicit_variant
+    manifest = getattr(project, "manifest", None)
+    if manifest is not None:
+        return "manifest"
+    sources = _proj_get(project, "sources") or ()
+    for s in sources:
+        norm = str(s).replace("\\", "/")
+        if "/golden/" in norm:
+            return "golden"
+        if "/buggy/" in norm:
+            return "buggy"
+    return "project" if hasattr(project, "write_to") else "dict"
 
 
 def run_project_coverage(
@@ -480,11 +512,14 @@ def run_project_coverage(
     *,
     seed: int | None = None,
     timeout: float = 300,
+    variant: str | None = None,
 ) -> dict[str, Any]:
     """Build, run with coverage, and report per-file uncovered lines and bins for a multi-file Project.
 
     Supports core.Project objects (loaded via core.load_project), a veripilot.toml/directory path,
     or Project dicts (``files``, ``top``, ``include_dirs``, ``defines``, ``testbench``, optional ``sources``).
+    When passed an ``examples/<name>`` directory, coverage defaults to the ``golden`` variant
+    (pass ``variant="buggy"`` to override) and reports ``"variant"`` in the returned summary.
     """
     repo_root = Path(__file__).resolve().parent.parent
     if str(repo_root) not in sys.path:
@@ -497,9 +532,10 @@ def run_project_coverage(
         _prepare_spec,
     )
 
-    loaded = _try_load_project(project)
+    loaded, loaded_variant = _try_load_project(project, variant=variant)
     if loaded is not None:
         project = loaded
+    report_variant = _infer_project_variant(project, loaded_variant or variant)
 
     verilator_bin = _resolve_tool_cmd("verilator")
     cov_bin = _resolve_tool_cmd("verilator_coverage")
@@ -513,7 +549,11 @@ def run_project_coverage(
             annotate_dir = work / "annotated"
             annotate_dir.mkdir(parents=True, exist_ok=True)
             written = project.write_to(work)
+            # Written.build_args(obj_dir) starts with ["--binary", "--timing", ...];
+            # insert "--coverage" immediately after "--binary" and guard that contract.
             build_args = list(written.build_args(obj_dir))
+            if not build_args or build_args[0] != "--binary":
+                raise ValueError(f"Expected Written.build_args to start with '--binary', got {build_args[:2]!r}")
             cmd = verilator_bin + [build_args[0], "--coverage"] + build_args[1:]
             res_build = subprocess.run(cmd, cwd=written.dir, capture_output=True, text=True, timeout=timeout)
             if res_build.returncode != 0:
@@ -550,6 +590,7 @@ def run_project_coverage(
             uncovered_by_file = {k: list(v.get("uncovered", [])) for k, v in per_file.items()}
             return {
                 "name": str(design_name),
+                "variant": report_variant,
                 "covered_percent": covered_pct,
                 "uncovered": uncovered,
                 "uncovered_by_file": uncovered_by_file,
@@ -602,7 +643,7 @@ def run_project_coverage(
                 sp = Path(s)
                 try:
                     rel = sp.resolve().relative_to(build_cwd.resolve()).as_posix()
-                except Exception:
+                except (ValueError, OSError):
                     rel = sp.as_posix()
                 if rel not in tb_keys and str(sp) not in tb_keys and (tb_keys or not _is_testbench_path(rel)):
                     design_source_map[rel] = sp
@@ -676,6 +717,7 @@ def run_project_coverage(
             uncovered_by_file = {k: list(v.get("uncovered", [])) for k, v in per_file.items()}
             return {
                 "name": str(design_name),
+                "variant": report_variant,
                 "covered_percent": covered_pct,
                 "uncovered": uncovered,
                 "uncovered_by_file": uncovered_by_file,
