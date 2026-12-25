@@ -32,4 +32,7 @@ def test_bug_patch_matches_manifest_expectation(design, bug_id, category, lint_r
         )
         assert run_project_testbench(proj, design) == "PASS"
     else:
+        assert lint_rule is None, (
+            f"{bug_id}: functional bug should have lint_rule: null, got {lint_rule!r}"
+        )
         assert run_project_testbench(proj, design) == "FAIL"

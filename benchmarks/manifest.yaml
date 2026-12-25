@@ -70,7 +70,7 @@ designs:
         files:
           - benchmarks/fifo/golden/fifo.v
           - benchmarks/fifo/golden/fifo_mem.v
-        lint_rule: WIDTHEXPAND
+        lint_rule: null
         expected_failing_test: "tb_fifo: FAIL: data mismatch at 0: got 1008"
         patch: benchmarks/fifo/patches/fifo-multifile-addr-trunc.patch
 
@@ -350,7 +350,7 @@ designs:
         files:
           - benchmarks/counter/golden/counter_pkg.vh
           - benchmarks/counter/golden/counter.v
-        lint_rule: WIDTHEXPAND
+        lint_rule: null
         expected_failing_test: "tb_counter: FAIL: count up got 11"
         patch: benchmarks/counter/patches/counter-multifile-width-mismatch.patch
 
