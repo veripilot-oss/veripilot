@@ -78,3 +78,21 @@ def test_benchmark_tries_only_the_bugs_own_rule_unless_asked(monkeypatch, capsys
     cli.main(base + ["--bug", "fifo-lint-blkseq", "--rules", "LATCH"])
     cli.main(base + ["--bug", "fifo-func-full-offbyone"])
     assert [r for _, r in seen] == [["BLKSEQ"], None, ["LATCH"], []]
+
+
+def test_benchmark_stops_when_the_quota_is_used_up_and_says_not_run(monkeypatch, capsys, tmp_path):
+    calls = []
+
+    def fake(proj, rules=None, **k):
+        calls.append(proj.name)
+        cli.client.quota_hit, cli.client.last_error = True, "HTTP 429 requests per day"
+        return {"design": proj.name, "status": "nothing to fix", "attempts": [], "declined": [], "rules_before": []}
+
+    monkeypatch.setattr(cli.project, "fix_project", fake)
+    out = tmp_path / "o.json"
+    cli.main(["--benchmark", "--category", "lint", "--benchmark-out", str(out)])
+    cli.client.quota_hit, cli.client.last_error = False, ""
+    assert len(calls) == 1
+    assert "quota is used up" in capsys.readouterr().out
+    summary = json.loads(out.read_text(encoding="utf-8"))["summary"]
+    assert summary["bugs"] == 1 and summary["not_run"] == 23

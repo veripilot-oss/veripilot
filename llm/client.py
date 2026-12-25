@@ -28,6 +28,7 @@ from __future__ import annotations
 import hashlib
 import json
 import os
+import re
 import time
 import urllib.error
 import urllib.request
@@ -42,6 +43,25 @@ MAX_WAIT = 30.0  # longest single wait for a Retry-After header, seconds
 _LOCAL_PREFIXES = ("http://localhost", "http://127.0.0.1")
 _RETRY_STATUS = {408, 429, 500, 502, 503, 504}
 DOTENV_PATH = ".env"  # looked up in the current directory
+
+# Why the most recent complete() call returned None, in plain words (the HTTP
+# status and the server's short message, or the kind of network error). Empty
+# after a success. Never contains the key.
+last_error = ""
+# True when the last call failed because the account's quota (per day) or a long
+# Retry-After wait made retrying pointless. Callers stop their loops on it.
+quota_hit = False
+_DAILY = re.compile(r"per day|\bRPD\b|\bTPD\b|daily", re.I)
+
+
+def _short(text: str, limit: int = 160) -> str:
+    return " ".join(text.split())[:limit]
+
+
+def failure_note() -> str:
+    """Note for a call that got no reply, with the real reason when known."""
+    base = "No reply from the model"
+    return base + (": " + last_error + "." if last_error else " (no key, network error or timeout).")
 
 
 def load_dotenv(path: str = ".env") -> None:
@@ -130,10 +150,13 @@ def complete(
     server's Retry-After wait (capped at MAX_WAIT) when it sends one; other 4xx
     errors (bad key, bad request) are not.
     """
+    global last_error, quota_hit
+    last_error, quota_hit = "", False
     if not isinstance(prompt, str) or not prompt.strip():
         return None
     base, model, key = _settings()
     if not key and not base.startswith(_LOCAL_PREFIXES):
+        last_error = "no API key set"
         return None
 
     ckey = cache_key(base, model, system, prompt, max_tokens)
@@ -165,21 +188,36 @@ def complete(
             with urllib.request.urlopen(request, timeout=timeout) as response:
                 text = _text_of(json.loads(response.read().decode("utf-8")))
         except urllib.error.HTTPError as exc:
+            try:
+                detail = _short(exc.read().decode("utf-8", "replace"))
+            except Exception:
+                detail = ""
+            last_error = "HTTP %d %s" % (exc.code, detail) if detail else "HTTP %d" % exc.code
             if exc.code not in _RETRY_STATUS:
                 return None
             text = None
             try:
-                wait_hint = min(float(exc.headers.get("retry-after", "")) + 1.0, MAX_WAIT)
+                asked = float(exc.headers.get("retry-after", ""))
             except (TypeError, ValueError, AttributeError):
-                wait_hint = None
-        except (urllib.error.URLError, TimeoutError, OSError):
+                asked = None
+            if exc.code == 429 and (_DAILY.search(detail) or (asked is not None and asked > MAX_WAIT)):
+                quota_hit = True
+                last_error += " (quota used up; not retrying)"
+                return None
+            wait_hint = None if asked is None else min(asked + 1.0, MAX_WAIT)
+        except (urllib.error.URLError, TimeoutError, OSError) as exc:
+            last_error = "network error (%s)" % type(exc).__name__
             text = None
         except Exception:
+            last_error = "malformed reply"
             return None  # malformed reply: retrying will not help
         if text:
+            last_error = ""
             if caching:
                 _cache_write(ckey, text)
             return text
+        if not last_error:
+            last_error = "empty reply"
         if attempt < retries:
             sleep(wait_hint if wait_hint is not None else backoff * (2 ** attempt))
     return None

@@ -17,7 +17,7 @@ import time
 from pathlib import Path
 from types import SimpleNamespace
 
-from llm import project
+from llm import client, project
 
 
 def _merge_results(path: Path, design: str, rows: list) -> None:
@@ -97,10 +97,14 @@ def cli_benchmark(args) -> int:
         rows.append(row)
         print(f"{b['bug_id']:36} {row['status']:15} cleared={cleared}  testbench={row['testbench']}  "
               f"declined={row['declined']}  {row['seconds']}s", flush=True)
+        if client.quota_hit:
+            print(f"Stopped: the model's quota is used up ({client.last_error}). "
+                  "Rerun the remaining bugs later; they are NOT counted as failures.", flush=True)
+            break
     lint = [r for r in rows if r["lint_rule"]]
     summary = {"model": project.model_name(), "bugs": len(rows), "lint_total": len(lint),
                "lint_cleared": sum(1 for r in lint if r["target_cleared"] and r["status"] == "kept"),
-               "no_reply": sum(1 for r in rows if "no_llm" in r["declined"])}
+               "no_reply": sum(1 for r in rows if "no_llm" in r["declined"]), "not_run": len(bugs) - len(rows)}
     print(f"lint bugs with the target warning cleared: {summary['lint_cleared']}/{summary['lint_total']} "
           f"(model {summary['model']}, no reply for {summary['no_reply']})")
     out = Path(args.benchmark_out)

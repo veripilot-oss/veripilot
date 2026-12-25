@@ -8,14 +8,15 @@ A diff is rejected if it names a file outside the allowed set, creates or
 deletes a file, has a hunk whose context does not match the file, changes
 nothing, or is larger than the limits. Line numbers in hunk headers are
 only hints: models often get them wrong, so a hunk is located by matching
-its context, nearest to the stated line.
+its context, nearest to the stated line. Wrong indentation is tolerated when the
+lines match uniquely otherwise; the replacement is re-indented to the file.
 """
 
 from __future__ import annotations
 
 import re
 from dataclasses import dataclass, field
-from typing import Dict, Iterable, List, Optional
+from typing import Dict, Iterable, List, Optional, Tuple
 
 MAX_HUNKS = 20
 MAX_CHANGED_LINES = 60
@@ -128,23 +129,53 @@ def parse_diff(diff: str) -> List[FilePatch]:
     return patches
 
 
-def _locate(lines: List[str], old: List[str], hint: Optional[int], floor: int) -> int:
-    """Index where `old` matches `lines` (trailing blanks ignored), nearest the hint."""
+def _indent(line: str) -> int:
+    return len(line) - len(line.lstrip(" "))
+
+
+def _locate(lines: List[str], old: List[str], hint: Optional[int], floor: int) -> Tuple[int, int]:
+    """Return (index, indent_shift): where `old` matches `lines`, nearest the hint.
+
+    First an exact match (trailing blanks ignored). If there is none, a match that
+    ignores leading whitespace, accepted only when it is unique: models often copy
+    the right lines with the wrong indentation. indent_shift is then how many spaces
+    the file's indentation differs from the diff's (0 for an exact match), so the
+    caller can re-indent the replacement. Tabs are never matched loosely.
+    """
     n = len(old)
-    norm = [s.rstrip() for s in old]
-    best, best_dist, tie = -1, None, False
-    for i in range(floor, len(lines) - n + 1):
-        if [s.rstrip() for s in lines[i:i + n]] == norm:
+    for loose in (False, True):
+        norm = [s.strip() if loose else s.rstrip() for s in old]
+        found = []
+        for i in range(floor, len(lines) - n + 1):
+            if [s.strip() if loose else s.rstrip() for s in lines[i:i + n]] == norm:
+                found.append(i)
+        if not found:
+            continue
+        if loose:
+            if len(found) > 1 or any("\t" in s[:len(s) - len(s.lstrip())] for s in lines[found[0]:found[0] + n]):
+                break
+            i = found[0]
+            first = next((k for k, s in enumerate(old) if s.strip()), 0)
+            return i, _indent(lines[i + first]) - _indent(old[first])
+        best, best_dist, tie = -1, None, False
+        for i in found:
             dist = abs(i - (hint - 1)) if hint else 0
             if best_dist is None or dist < best_dist:
                 best, best_dist, tie = i, dist, False
             elif dist == best_dist:
                 tie = True
-    if best < 0:
-        raise PatchError("hunk context does not match the file")
-    if tie:
-        raise PatchError("hunk context is ambiguous")
-    return best
+        if tie:
+            raise PatchError("hunk context is ambiguous")
+        return best, 0
+    raise PatchError("hunk context does not match the file")
+
+
+def _shift(line: str, by: int) -> str:
+    if not by or not line.strip():
+        return line
+    if by > 0:
+        return " " * by + line
+    return " " * max(0, _indent(line) + by) + line.lstrip(" ")
 
 
 def _apply(diff: str, files: Dict[str, str], allowed: Iterable[str],
@@ -178,7 +209,8 @@ def _apply(diff: str, files: Dict[str, str], allowed: Iterable[str],
             for h in fp.hunks:
                 if not h.old:
                     raise PatchError("a hunk with no context or removed lines cannot be placed")
-                i = _locate(lines, h.old, h.start or hint_line, floor)
+                i, shift = _locate(lines, h.old, h.start or hint_line, floor)
+                h.new = [_shift(x, shift) for x in h.new]
                 lines[i:i + len(h.old)] = h.new
                 floor = i + len(h.new)
                 changed += h.removed + h.added

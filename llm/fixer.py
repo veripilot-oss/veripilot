@@ -142,7 +142,7 @@ def fix_warning(
         sent = user + extra
         reply = complete_fn(sent, system=system)
         if reply is None:
-            base.verdict, base.note = NO_LLM, "No reply from the model (no key, network error or timeout)."
+            base.verdict, base.note = NO_LLM, client.failure_note()
             return done(base, {"system": system, "user": sent})
         diff = patch.extract_diff(reply)
         if diff is None:

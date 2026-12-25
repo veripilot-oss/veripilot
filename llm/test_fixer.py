@@ -184,7 +184,7 @@ def test_explain_returns_labelled_suggestion_and_none_without_llm():
 
 # ---- a rejected diff gets the exact lines back, so the model can fix its indentation ----
 def test_rejected_diff_gets_the_exact_lines_on_the_retry():
-    wrong = GOOD.replace("-    r = r + 1;", "-        r = r + 1;")  # model re-indented the removed line
+    wrong = GOOD.replace("-    r = r + 1;", "-    r = r + 2;")  # model misquoted the removed line (wrong indentation alone is now repaired)
     prompts = []
 
     def complete(prompt, **kw):
