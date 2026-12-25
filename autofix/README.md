@@ -56,3 +56,18 @@ The autofix tool **must never introduce a semantic regression**. When run agains
 python -m autofix.core --all --golden-check
 # exits 0 if and only if all golden designs are untouched
 ```
+
+## Whole projects and the benchmark
+
+```
+python -m autofix --project examples/uart --out results/autofix --results results/results.json
+python -m autofix --benchmark [--design fifo] [--bug fifo-lint-latch] [--benchmark-out results/benchmark.json]
+```
+
+`--project` loads any project (a `veripilot.toml`, its folder, or a one-file `examples/<name>`) and runs
+`fix_project` on it. Fixed files are written under `--out/<name>/`; the originals are never edited.
+
+`--benchmark` runs `fix_project` on every bug in `benchmarks/manifest.yaml` and writes one row per bug
+to `results/benchmark.json` (not part of `results.json`). A lint bug counts as fixed when its rule is gone and
+the testbench passes. A functional bug is expected to stay failing, because the rules only fix lint warnings.
+The full run of 36 bugs took about 47 minutes on Windows (about 90 s per lint bug, 45 s per functional bug).
