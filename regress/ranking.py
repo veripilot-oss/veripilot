@@ -80,16 +80,16 @@ def rank_tests(
     *,
     design: str | None = None,
 ) -> list[Any]:
-    """Order tests highest past failure rate first, breaking ties by failure count then input order."""
+    """Order tests unseen-first, then highest past failure rate first, breaking ties by failure count then input order."""
     rates = compute_failure_rates(history, design=design)
 
-    def _sort_key(idx_and_item: tuple[int, Any]) -> tuple[float, int, int]:
+    def _sort_key(idx_and_item: tuple[int, Any]) -> tuple[int, float, int, int]:
         idx, item = idx_and_item
         name = _test_key(item)
         info = rates.get(name)
         if not info:
-            return (0.0, 0, idx)
-        return (-info["failure_rate"], -info["failures"], idx)
+            return (0, 0.0, 0, idx)
+        return (1, -info["failure_rate"], -info["failures"], idx)
 
     return [item for _, item in sorted(enumerate(tests), key=_sort_key)]
 

@@ -16,6 +16,7 @@ from regress import (
     detect_flaky_seeds,
     rank_tests,
     runner,
+    to_triage_entry,
 )
 from regress.flaky import main as flaky_main
 from regress.ranking import main as ranking_main
@@ -112,6 +113,38 @@ def test_flaky_cli_returns_nonzero_when_flaky(tmp_path, monkeypatch, capsys):
     assert out["flaky"] is True and out["seed"] == 5
 
 
+def test_flaky_cli_on_real_example_directory_mocked(tmp_path, monkeypatch, capsys):
+    seen_cmds = []
+
+    def fake_run(cmd, cwd=None, capture_output=None, text=None, timeout=None):
+        seen_cmds.append(list(cmd))
+        if "--binary" in cmd:
+            return subprocess.CompletedProcess(cmd, 0, "", "")
+        return subprocess.CompletedProcess(cmd, 0, "PASS\n", "")
+
+    monkeypatch.setattr(runner, "DEFAULT_CACHE_DIR", tmp_path / "cache")
+    monkeypatch.setattr(runner.subprocess, "run", fake_run)
+    fifo_dir = REPO_ROOT / "examples" / "fifo"
+    rc = flaky_main([str(fifo_dir), "--seed", "1", "--reruns", "2", "--json"])
+    assert rc == 0
+    out = json.loads(capsys.readouterr().out)
+    assert out["classification"] == "pass" and out["runs"] == 2
+    assert any("examples/fifo/golden/fifo.v" in str(a) for a in seen_cmds[0])
+    assert any("examples/fifo/tb_fifo.v" in str(a) for a in seen_cmds[0])
+
+    triage_row = to_triage_entry(out, design="fifo", test="tb_fifo")
+    assert triage_row == {"design": "fifo", "test": "tb_fifo", "label": "pass", "runs": 2, "failures": 0}
+
+
+@pytest.mark.skipif(not _verilator_ok(), reason="Verilator 5.034 not available")
+def test_flaky_cli_on_real_example_directory_verilator(capsys):
+    fifo_dir = REPO_ROOT / "examples" / "fifo"
+    rc = flaky_main([str(fifo_dir), "--seed", "1", "--reruns", "2", "--json"])
+    assert rc == 0
+    out = json.loads(capsys.readouterr().out)
+    assert out["classification"] == "pass" and out["statuses"] == ["PASS", "PASS"]
+
+
 # ---- test ranking by past failure rate -------------------------------------------------
 
 def test_compute_failure_rates_and_rank_tests(tmp_path):
@@ -139,9 +172,9 @@ def test_compute_failure_rates_and_rank_tests(tmp_path):
     assert rates["tb_half"]["failure_rate"] == 0.5
     assert rates["tb_pass"]["failure_rate"] == 0.0
 
-    # Highest failure rate first; unseen tests keep relative order at the end
+    # Unseen tests run first in input order, then failing tests by descending failure rate, then passing tests
     ranked = rank_tests(["tb_new_a", "tb_pass", "tb_half", "tb_new_b", "tb_always"], res_file, design="uart")
-    assert ranked == ["tb_always", "tb_half", "tb_new_a", "tb_pass", "tb_new_b"]
+    assert ranked == ["tb_new_a", "tb_new_b", "tb_always", "tb_half", "tb_pass"]
 
     # Also supports dict entries
     dict_ranked = rank_tests([{"test": "tb_pass"}, {"test": "tb_always"}], results_doc, design="uart")

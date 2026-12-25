@@ -4,6 +4,7 @@ from regress.flaky import (
     compare_seed_reruns,
     detect_flaky,
     detect_flaky_seeds,
+    to_triage_entry,
 )
 from regress.ranking import (
     compute_failure_rates,
@@ -30,4 +31,5 @@ __all__ = [
     "run_one_seed",
     "run_project",
     "test_fn",
+    "to_triage_entry",
 ]

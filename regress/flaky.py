@@ -1,4 +1,31 @@
-"""Flaky-test detection for VeriPilot by rerunning the same seed and comparing verdicts."""
+"""Flaky-test detection for VeriPilot by rerunning the same seed and comparing verdicts.
+
+Relation to triage:
+- `triage/runner.py` (`triage_test` and #73 `labels_from_regression`) classifies failures
+  across *different* seeds from `results.json` (`regression.tests` deduplicates by
+  `(design, test, seed)`).
+- `regress.flaky.detect_flaky` reruns the *exact same seed* `reruns` times and compares
+  verdicts to detect same-seed non-determinism (timeouts near the deadline, unseeded
+  DPI/external calls, or host-timing races). Note: Verilator compiles deterministic C++
+  for a fixed `+verilator+seed+<N>` and `+verilator+rand+reset+2`, so pure-RTL/Verilog
+  `$urandom` flakiness (like `examples/fifo/tb_fifo_flaky.v`) repeats identically on a
+  fixed seed and requires varying seeds (`detect_flaky_seeds` or `triage`) to detect.
+
+Consumer output shape (`detect_flaky`):
+    {
+        "seed": int,
+        "runs": int,
+        "passes": int,
+        "failures": int,
+        "flaky": bool,
+        "build_error": bool,
+        "classification": "pass" | "flaky" | "repeatable" | "not_buildable",
+        "statuses": list[str],
+    }
+
+Use `to_triage_entry(summary, design=..., test=...)` to map a summary to the
+`{"design", "test", "label", "runs", "failures"}` shape used by triage / `results_schema.md`.
+"""
 
 from __future__ import annotations
 
@@ -138,26 +165,56 @@ def detect_flaky_seeds(
     }
 
 
+def to_triage_entry(summary: Mapping[str, Any], *, design: str, test: str) -> dict[str, Any]:
+    """Convert a detect_flaky summary into the {design, test, label, runs, failures} triage shape."""
+    return {
+        "design": design,
+        "test": test,
+        "label": str(summary.get("classification", "repeatable")),
+        "runs": int(summary.get("runs", 0)),
+        "failures": int(summary.get("failures", 0)),
+    }
+
+
+def _resolve_cli_target(raw_target: str, *, variant: str = "golden", testbench: str | None = None) -> Any:
+    """Resolve CLI target onto a core.Project when it is a manifest or example folder, else a Path."""
+    target = Path(raw_target)
+    if not target.exists():
+        candidate = Path(__file__).resolve().parent.parent / "examples" / raw_target
+        if candidate.exists():
+            target = candidate
+
+    try:
+        from core.project import MANIFEST_NAME, load_project
+    except ImportError:
+        return target
+
+    if (target.is_file() and target.name == MANIFEST_NAME) or (target.is_dir() and (target / MANIFEST_NAME).is_file()):
+        return load_project(target, variant=variant, testbench=testbench)
+    if target.is_dir() and (target / variant / f"{target.name}.v").is_file():
+        return load_project(target, variant=variant, testbench=testbench)
+    return target
+
+
 def main(argv: list[str] | None = None) -> int:
     p = argparse.ArgumentParser(description="Detect flaky tests by rerunning the same seed")
     p.add_argument("target", help="Design directory, veripilot.toml, or example name")
     p.add_argument("--seed", type=int, default=1, help="Seed to rerun")
     p.add_argument("--reruns", type=int, default=3, help="Number of same-seed reruns (>= 2)")
+    p.add_argument("--variant", default="golden", choices=["golden", "buggy"], help="Example layout variant")
     p.add_argument("--top", default=None, help="Top module name")
     p.add_argument("--testbench", action="append", default=[], dest="testbenches", help="Testbench file(s)")
     p.add_argument("--include-dir", action="append", default=[], dest="include_dirs", help="Include directory")
     p.add_argument("--json", action="store_true", dest="as_json", help="Print JSON output")
     args = p.parse_args(argv)
 
-    target: Any = Path(args.target)
-    if not target.exists():
-        candidate = Path(__file__).resolve().parent.parent / "examples" / args.target
-        if candidate.exists():
-            target = candidate
+    tb_opt = args.testbenches[0] if len(args.testbenches) == 1 and "/" not in args.testbenches[0] and not args.testbenches[0].endswith((".v", ".sv")) else None
+    target = _resolve_cli_target(args.target, variant=args.variant, testbench=tb_opt)
+    tb_arg = None if hasattr(target, "files") else (args.testbenches or None)
     try:
         res = detect_flaky(
             target,
-            args.testbenches or None,
+            tb_arg,
             seed=args.seed,
             reruns=args.reruns,
             include_dirs=args.include_dirs,

@@ -53,3 +53,23 @@ rows = run_project(project, seeds=[1, 2, 3], out_path=Path("results/results.json
 ```
 
 Builds are cached by content/flag hash so unchanged runs reuse the compiled binary, and multi-seed runs execute in parallel while leaving no `obj_dir` behind.
+
+### Same-seed flaky detection (`regress.flaky`) and relation to `triage`
+
+`triage/runner.py` classifies failures across **different seeds** (reading `results.json["regression"]["tests"]`, where later rows for the same `(design, test, seed)` overwrite earlier ones). `regress.flaky.detect_flaky` instead reruns the **exact same seed** `reruns` times and compares verdicts:
+
+```python
+from regress import detect_flaky, to_triage_entry
+
+summary = detect_flaky("examples/fifo", seed=1, reruns=3)
+# -> {"seed": 1, "runs": 3, "passes": 3, "failures": 0, "flaky": False,
+#     "build_error": False, "classification": "pass" | "flaky" | "repeatable" | "not_buildable",
+#     "statuses": ["PASS", "PASS", "PASS"]}
+triage_row = to_triage_entry(summary, design="fifo", test="tb_fifo")
+```
+
+Because Verilator compiles deterministic C++ for a fixed `+verilator+seed+<N>` and `+verilator+rand+reset+2`, same-seed reruns catch host/runtime non-determinism (timeouts near the deadline, unseeded DPI/PLI or external calls), whereas seed-dependent RTL races (such as `tb_fifo_flaky`) require varying seeds with `detect_flaky_seeds` or `triage`.
+
+### Failure-rate test ranking (`regress.ranking`)
+
+`rank_tests(tests, history)` prioritizes unseen tests first, followed by previously failing tests ordered by descending `failure_rate` from `results.json["regression"]["tests"]`.
