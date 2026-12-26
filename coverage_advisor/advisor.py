@@ -169,17 +169,172 @@ def parse_multi_file_coverage(
     for rel_key, src_path in entries:
         ann = _find_annotated_file(annotated_dir, src_path, rel_key=rel_key)
         if ann is None:
-            per_file[rel_key] = {"covered_percent": 0.0, "uncovered_count": 0}
+            per_file[rel_key] = {
+                "covered_percent": 0.0,
+                "uncovered_count": 0,
+                "covered_bins": 0,
+                "total_bins": 0,
+                "uncovered": [],
+            }
             continue
         cov_pts, pts, uncov = _parse_annotated_counts(ann, rel_key)
         total_covered += cov_pts
         total_points += pts
         all_uncovered.extend(uncov)
         pct = round((cov_pts / pts * 100.0) if pts > 0 else 100.0, 2)
-        per_file[rel_key] = {"covered_percent": pct, "uncovered_count": len(uncov)}
+        per_file[rel_key] = {
+            "covered_percent": pct,
+            "uncovered_count": len(uncov),
+            "covered_bins": cov_pts,
+            "total_bins": pts,
+            "uncovered": uncov,
+        }
 
     overall_pct = round((total_covered / total_points * 100.0) if total_points > 0 else 100.0, 2)
     return overall_pct, all_uncovered, per_file
+
+
+def _parse_cov_meta(meta: str) -> dict[str, str]:
+    """Decode Verilator coverage.dat metadata string (`\\x01k\\x02v` pairs)."""
+    out: dict[str, str] = {}
+    for part in meta.split("\x01"):
+        if not part:
+            continue
+        if "\x02" in part:
+            k, v = part.split("\x02", 1)
+            out[k] = v
+    return out
+
+
+def _map_cov_file_key(
+    raw_file: str,
+    known_keys: Sequence[str],
+    repo_root: Path | None,
+) -> str | None:
+    """Map a Verilator coverage.dat filename to the matching repo-relative results.json key."""
+    norm = raw_file.strip().replace("\\", "/")
+    if norm.startswith("./"):
+        norm = norm[2:]
+    if norm in known_keys:
+        return norm
+    if repo_root is not None:
+        try:
+            rel = Path(raw_file).resolve().relative_to(repo_root.resolve()).as_posix()
+            if rel in known_keys or not known_keys:
+                return rel
+        except (ValueError, OSError):
+            pass
+    base = PurePosixPath(norm).name
+    matches = [k for k in known_keys if PurePosixPath(k).name == base]
+    if len(matches) == 1:
+        return matches[0]
+    return None if known_keys else norm
+
+
+def parse_coverage_dat(
+    coverage_dat: Path,
+    source_files: Sequence[str] | Mapping[str, Any] | None = None,
+    repo_root: Path | None = None,
+) -> dict[str, Any]:
+    """Parse Verilator raw coverage.dat bins and group uncovered bins by results.json file key.
+
+    Note: ``coverage.dat`` contains all Verilator coverage bins (``v_line``, ``v_branch``,
+    ``v_toggle``, etc.), so ``total_bins`` here can differ from ``parse_multi_file_coverage``
+    (which counts annotated source lines after ``is_declaration_line`` filtering).
+    """
+    known_keys: list[str] = (
+        [str(k).replace("\\", "/") for k in source_files.keys()]
+        if isinstance(source_files, Mapping)
+        else [str(k).replace("\\", "/") for k in (source_files or ())]
+    )
+    per_file: dict[str, dict[str, Any]] = {
+        k: {
+            "covered_bins": 0,
+            "total_bins": 0,
+            "covered_percent": 100.0,
+            "uncovered_count": 0,
+            "uncovered_bins": [],
+        }
+        for k in known_keys
+    }
+    uncovered_bins: list[dict[str, Any]] = []
+    by_kind: dict[str, dict[str, int]] = {}
+    total_bins = 0
+    covered_bins = 0
+
+    if not coverage_dat.is_file():
+        return {
+            "total_bins": 0,
+            "covered_bins": 0,
+            "covered_percent": 100.0,
+            "uncovered_bins": [],
+            "uncovered_by_file": {k: [] for k in known_keys},
+            "files": per_file,
+            "by_kind": by_kind,
+        }
+
+    rec_re = re.compile(r"^C\s+'([^']*)'\s+(\d+)\s*$")
+    for raw in coverage_dat.read_text(encoding="utf-8", errors="replace").splitlines():
+        m = rec_re.match(raw.strip())
+        if not m:
+            continue
+        meta = _parse_cov_meta(m.group(1))
+        hits = int(m.group(2))
+        raw_file = meta.get("f", "")
+        if not raw_file:
+            continue
+        file_key = _map_cov_file_key(raw_file, known_keys, repo_root)
+        if file_key is None:
+            continue
+
+        entry = per_file.setdefault(
+            file_key,
+            {
+                "covered_bins": 0,
+                "total_bins": 0,
+                "covered_percent": 100.0,
+                "uncovered_count": 0,
+                "uncovered_bins": [],
+            },
+        )
+        bin_kind = meta.get("t") or meta.get("page", "").split("/", 1)[0] or "line"
+        kind_entry = by_kind.setdefault(bin_kind, {"covered": 0, "total": 0})
+        kind_entry["total"] += 1
+        entry["total_bins"] += 1
+        total_bins += 1
+        if hits > 0:
+            kind_entry["covered"] += 1
+            entry["covered_bins"] += 1
+            covered_bins += 1
+        else:
+            line_no = int(meta["l"]) if meta.get("l", "").isdigit() else 0
+            item = {
+                "file": file_key,
+                "line": line_no,
+                "kind": bin_kind,
+                "hits": hits,
+                "page": meta.get("page", ""),
+                "hier": meta.get("h", ""),
+                "comment": meta.get("o", ""),
+            }
+            entry["uncovered_bins"].append(item)
+            entry["uncovered_count"] += 1
+            uncovered_bins.append(item)
+
+    for info in per_file.values():
+        tot = info["total_bins"]
+        info["covered_percent"] = round((info["covered_bins"] / tot * 100.0) if tot > 0 else 100.0, 2)
+
+    overall_pct = round((covered_bins / total_bins * 100.0) if total_bins > 0 else 100.0, 2)
+    return {
+        "total_bins": total_bins,
+        "covered_bins": covered_bins,
+        "covered_percent": overall_pct,
+        "uncovered_bins": uncovered_bins,
+        "uncovered_by_file": {k: list(v["uncovered_bins"]) for k, v in per_file.items()},
+        "files": per_file,
+        "by_kind": by_kind,
+    }
 
 
 def _resolve_tool_cmd(tool_name: str) -> list[str]:
@@ -187,6 +342,12 @@ def _resolve_tool_cmd(tool_name: str) -> list[str]:
     On Windows native Python, shutil.which('verilator') returns None because the Perl script
     has no .exe extension. Scans PATH for an extensionless script and runs it with Perl.
     """
+    if tool_name == "verilator":
+        try:
+            from lint.linter import _get_verilator_base_cmd
+            return list(_get_verilator_base_cmd())
+        except ImportError:
+            pass
     # 1. Standard which lookup (works on Linux or Windows when .exe/.bat exists)
     found = shutil.which(tool_name)
     if found and (found.endswith(".exe") or found.endswith(".bat") or found.endswith(".cmd")):
@@ -307,17 +468,58 @@ def _proj_get(project: Any, key: str, default: Any = None) -> Any:
     return getattr(project, key, default)
 
 
+def _try_load_project(target: Any, variant: str | None = None) -> tuple[Any, str | None]:
+    """Load target with core.load_project when it is a veripilot.toml, manifest dir, or example dir.
+
+    Coverage is measured against the working ``golden`` variant by default when ``target``
+    is an ``examples/<name>`` directory (falling back to ``buggy`` only if ``golden`` is
+    absent), unless ``variant`` is explicitly requested. Returns ``(project_or_none, variant_label)``.
+    """
+    if not isinstance(target, (str, Path)):
+        return None, None
+    try:
+        from core.project import MANIFEST_NAME, load_project
+    except ImportError:
+        return None, None
+    p = Path(target)
+    if (p.is_file() and p.name == MANIFEST_NAME) or (p.is_dir() and (p / MANIFEST_NAME).is_file()):
+        return load_project(p), "manifest"
+    if p.is_dir() and ((p / "golden" / f"{p.name}.v").is_file() or (p / "buggy" / f"{p.name}.v").is_file()):
+        chosen = variant or ("golden" if (p / "golden" / f"{p.name}.v").is_file() else "buggy")
+        return load_project(p, variant=chosen), chosen
+    return None, None
+
+
+def _infer_project_variant(project: Any, explicit_variant: str | None = None) -> str:
+    if explicit_variant:
+        return explicit_variant
+    manifest = getattr(project, "manifest", None)
+    if manifest is not None:
+        return "manifest"
+    sources = _proj_get(project, "sources") or ()
+    for s in sources:
+        norm = str(s).replace("\\", "/")
+        if "/golden/" in norm:
+            return "golden"
+        if "/buggy/" in norm:
+            return "buggy"
+    return "project" if hasattr(project, "write_to") else "dict"
+
+
 def run_project_coverage(
     project: Any,
     name: str | None = None,
     *,
     seed: int | None = None,
     timeout: float = 300,
+    variant: str | None = None,
 ) -> dict[str, Any]:
-    """Build, run with coverage, and report per-file uncovered lines for a multi-file Project.
+    """Build, run with coverage, and report per-file uncovered lines and bins for a multi-file Project.
 
-    Supports Project dicts/objects (``files``, ``top``, ``include_dirs``, ``defines``,
-    ``testbench``, optional ``sources``) or a directory path on disk.
+    Supports core.Project objects (loaded via core.load_project), a veripilot.toml/directory path,
+    or Project dicts (``files``, ``top``, ``include_dirs``, ``defines``, ``testbench``, optional ``sources``).
+    When passed an ``examples/<name>`` directory, coverage defaults to the ``golden`` variant
+    (pass ``variant="buggy"`` to override) and reports ``"variant"`` in the returned summary.
     """
     repo_root = Path(__file__).resolve().parent.parent
     if str(repo_root) not in sys.path:
@@ -329,6 +531,72 @@ def run_project_coverage(
         _is_testbench_path,
         _prepare_spec,
     )
+
+    loaded, loaded_variant = _try_load_project(project, variant=variant)
+    if loaded is not None:
+        project = loaded
+    report_variant = _infer_project_variant(project, loaded_variant or variant)
+
+    verilator_bin = _resolve_tool_cmd("verilator")
+    cov_bin = _resolve_tool_cmd("verilator_coverage")
+
+    # Fast path for core.Project: use Project.write_to and Written.build_args directly
+    if callable(getattr(project, "write_to", None)):
+        design_name = name or project.name or project.top or "project"
+        with tempfile.TemporaryDirectory(prefix="veripilot_cov_") as tmp:
+            work = Path(tmp)
+            obj_dir = work / "obj_dir"
+            annotate_dir = work / "annotated"
+            annotate_dir.mkdir(parents=True, exist_ok=True)
+            written = project.write_to(work)
+            # Written.build_args(obj_dir) starts with ["--binary", "--timing", ...];
+            # insert "--coverage" immediately after "--binary" and guard that contract.
+            build_args = list(written.build_args(obj_dir))
+            if not build_args or build_args[0] != "--binary":
+                raise ValueError(f"Expected Written.build_args to start with '--binary', got {build_args[:2]!r}")
+            cmd = verilator_bin + [build_args[0], "--coverage"] + build_args[1:]
+            res_build = subprocess.run(cmd, cwd=written.dir, capture_output=True, text=True, timeout=timeout)
+            if res_build.returncode != 0:
+                err_msg = res_build.stderr.strip() or res_build.stdout.strip()
+                raise RuntimeError(f"Verilator build failed for {design_name} (code {res_build.returncode}):\n{err_msg}")
+
+            exe_path = written.exe(obj_dir)
+            if not exe_path.exists() and not (os.name == "nt"):
+                alt = obj_dir / f"V{written.testbench_top}"
+                if alt.exists():
+                    exe_path = alt
+            sim_cmd = [str(exe_path)]
+            if seed is not None:
+                sim_cmd.extend([f"+verilator+seed+{seed}", "+verilator+rand+reset+2"])
+            res_sim = subprocess.run(sim_cmd, cwd=written.dir, capture_output=True, text=True, timeout=timeout)
+            if res_sim.returncode != 0:
+                err_msg = res_sim.stderr.strip() or res_sim.stdout.strip()
+                raise RuntimeError(f"Simulation execution failed for {design_name} (code {res_sim.returncode}):\n{err_msg}")
+
+            coverage_dat = written.dir / "coverage.dat"
+            cov_cmd = cov_bin + [
+                "--annotate", str(annotate_dir), "--annotate-all", "--annotate-min", "1", str(coverage_dat),
+            ]
+            res_cov = subprocess.run(cov_cmd, cwd=written.dir, capture_output=True, text=True, timeout=timeout)
+            if res_cov.returncode != 0:
+                err_msg = res_cov.stderr.strip() or res_cov.stdout.strip()
+                raise RuntimeError(f"verilator_coverage failed for {design_name} (code {res_cov.returncode}):\n{err_msg}")
+
+            design_source_map = {k: written.paths[k] for k in written.sources}
+            covered_pct, uncovered, per_file = parse_multi_file_coverage(
+                annotate_dir, design_source_map, repo_root=None,
+            )
+            dat_summary = parse_coverage_dat(coverage_dat, design_source_map, repo_root=written.dir)
+            uncovered_by_file = {k: list(v.get("uncovered", [])) for k, v in per_file.items()}
+            return {
+                "name": str(design_name),
+                "variant": report_variant,
+                "covered_percent": covered_pct,
+                "uncovered": uncovered,
+                "uncovered_by_file": uncovered_by_file,
+                "files": per_file,
+                "bins": dat_summary,
+            }
 
     spec = _prepare_spec(project)
     tb_raw = _proj_get(project, "testbench")
@@ -375,7 +643,7 @@ def run_project_coverage(
                 sp = Path(s)
                 try:
                     rel = sp.resolve().relative_to(build_cwd.resolve()).as_posix()
-                except Exception:
+                except (ValueError, OSError):
                     rel = sp.as_posix()
                 if rel not in tb_keys and str(sp) not in tb_keys and (tb_keys or not _is_testbench_path(rel)):
                     design_source_map[rel] = sp
@@ -441,11 +709,20 @@ def run_project_coverage(
                 design_source_map,
                 repo_root=None if spec["mode"] == "staged" else build_cwd,
             )
+            dat_summary = parse_coverage_dat(
+                coverage_dat,
+                design_source_map,
+                repo_root=build_cwd if spec["mode"] == "disk" else work,
+            )
+            uncovered_by_file = {k: list(v.get("uncovered", [])) for k, v in per_file.items()}
             return {
                 "name": str(design_name),
+                "variant": report_variant,
                 "covered_percent": covered_pct,
                 "uncovered": uncovered,
+                "uncovered_by_file": uncovered_by_file,
                 "files": per_file,
+                "bins": dat_summary,
             }
         finally:
             if spec["mode"] == "disk" and coverage_dat.exists():
@@ -498,13 +775,13 @@ def update_results_json(coverage_summary: dict[str, Any], results_path: Path) ->
     }
 
     results_path.parent.mkdir(parents=True, exist_ok=True)
-    with open(results_path, "w", encoding="utf-8") as f:
+    with open(results_path, "w", encoding="utf-8", newline="\n") as f:
         json.dump(doc, f, indent=2)
 
 
 def main() -> int:
     parser = argparse.ArgumentParser(description="VeriPilot Coverage Advisor")
-    parser.add_argument("designs", nargs="*", default=["fifo", "spi", "timer"], help="Design names to evaluate")
+    parser.add_argument("designs", nargs="*", default=["fifo", "spi", "timer"], help="Design names or project/veripilot.toml paths")
     parser.add_argument("--out-dir", default="coverage_advisor/reports", help="Output directory for JSON reports")
     parser.add_argument("--results-json", default="results/results.json", help="Path to unified results.json")
     args = parser.parse_args()
@@ -518,12 +795,17 @@ def main() -> int:
     for d in args.designs:
         print(f"[*] Running coverage analysis on {d}...")
         try:
-            report = run_design_coverage(d, root)
-            summary[d] = report
-            out_file = out_dir / f"{d}_coverage.json"
-            with open(out_file, "w", encoding="utf-8") as f:
+            cand = Path(d)
+            if cand.exists():
+                report = run_project_coverage(cand)
+            else:
+                report = run_design_coverage(d, root)
+            report_name = report.get("name", d)
+            summary[report_name] = report
+            out_file = out_dir / f"{report_name}_coverage.json"
+            with open(out_file, "w", encoding="utf-8", newline="\n") as f:
                 json.dump(report, f, indent=2)
-            print(f"[+] {d}: {report['covered_percent']}% covered ({len(report['uncovered'])} uncovered points) -> {out_file}")
+            print(f"[+] {report_name}: {report['covered_percent']}% covered ({len(report['uncovered'])} uncovered points) -> {out_file}")
         except Exception as e:
             had_error = True
             print(f"[-] Error evaluating {d}: {e}")
