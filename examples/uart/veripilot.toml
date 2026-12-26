@@ -1,0 +1,12 @@
+# UART transmitter: three design files plus a self-checking testbench.
+# The RTL is the benchmark golden copy, so file keys are the same
+# repo-relative paths used by benchmarks/manifest.yaml and its patches.
+name = "uart"
+top = "uart"
+sources = [
+  "../../benchmarks/uart/golden/uart.v",
+  "../../benchmarks/uart/golden/uart_baud.v",
+  "../../benchmarks/uart/golden/uart_tx.v",
+]
+testbench = ["../../benchmarks/uart/golden/tb_uart.v"]
+testbench_top = "tb_uart"
