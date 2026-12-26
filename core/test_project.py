@@ -1,6 +1,7 @@
 """Tests for core/ (project loader). Verilator tests are skipped when it is missing."""
 
 import json
+import shutil
 import subprocess
 from pathlib import Path
 
@@ -247,3 +248,44 @@ def test_lint_file_keys_for_one_file_layout_match_project_keys():
     p = load_project(EXAMPLES / "fifo")
     found = lint_project({"files": p.files, **p.lint_options()})
     assert found and all(f["file"] == p.sources[0] for f in found)
+
+
+# ---- examples/uart/veripilot.toml: the shipped multi-file project ------------------------------
+
+def _run_files(proj, tmp_path, files=None):
+    w = proj.write_to(tmp_path / "src", files=files)
+    mdir = tmp_path / "obj"
+    cmd = _get_verilator_base_cmd() + w.build_args(mdir)
+    assert subprocess.run(cmd, cwd=w.dir, capture_output=True, text=True).returncode == 0
+    out = subprocess.run([str(w.exe(mdir))], cwd=w.dir, capture_output=True, text=True).stdout
+    return [ln for ln in out.splitlines() if ln.startswith(("PASS", "FAIL"))]
+
+
+def test_examples_uart_manifest_keys_match_benchmark_manifest():
+    import yaml
+    proj = load_project(EXAMPLES / "uart")
+    assert (proj.name, proj.top, proj.testbench_top) == ("uart", "uart", "tb_uart")
+    entry = yaml.safe_load((REPO / "benchmarks" / "manifest.yaml").read_text())["designs"]["uart"]
+    assert proj.sources == entry["files"]
+    assert proj.testbench == [entry["golden_dir"] + "/tb_uart.v"]
+    assert proj.editable == proj.sources  # the testbench is never editable
+
+
+@needs_verilator
+@pytest.mark.skipif(shutil.which("patch") is None, reason="needs the patch tool")
+def test_examples_uart_golden_passes_and_functional_patches_fail(tmp_path):
+    import yaml
+    proj = load_project(EXAMPLES / "uart")
+    assert _run_files(proj, tmp_path / "g") == ["PASS"]
+    bugs = yaml.safe_load((REPO / "benchmarks" / "manifest.yaml").read_text())["designs"]["uart"]["bugs"]
+    for bug in (b for b in bugs if b["category"] == "functional"):
+        work = tmp_path / bug["bug_id"]
+        for key, text in proj.files.items():
+            (work / key).parent.mkdir(parents=True, exist_ok=True)
+            (work / key).write_text(text, newline="\n")
+        subprocess.run(["patch", "-p1", "-d", str(work), "-i", str(REPO / bug["patch"])], check=True,
+                       capture_output=True)
+        patched = {k: (work / k).read_text() for k in proj.editable}
+        got = _run_files(proj, work / "run", patched)
+        assert got and got[0].startswith("FAIL"), (bug["bug_id"], got)
+        assert got[0] in bug["expected_failing_test"], (bug["bug_id"], got)
