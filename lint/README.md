@@ -90,3 +90,14 @@ The texts are written to a temporary folder under their keys, so the files on di
 never touched, and `file` in every result is exactly a key of `files`. Diagnostics for a
 file outside `files` get `file: None` and are left out of `lint_fn`. Syntax errors
 without a rule name are reported as rule `ERROR`.
+
+## One code path for one-file and multi-file designs
+
+`python lint/linter.py` (the run that writes `lint.json` and the `lint` section of
+`results.json`) loads every design with `core.project.load_project` and lints it with
+`lint.project.lint_project` in one Verilator run. A design is `examples/<name>/buggy/<name>.v`
+(one-file layout) or a folder holding a `veripilot.toml` (any number of files, include dirs,
+defines). In `results.json` each warning's `file` is the project file key
+(`examples/uart/rtl/uart_tx.sv`); in `lint.json` it stays relative to the design folder
+(`buggy/fifo.v`, `rtl/uart_tx.sv`). A `bugs.yaml` entry may give a `file` to match on; without
+it only rule and line are compared, as before. Testbench files are not linted.

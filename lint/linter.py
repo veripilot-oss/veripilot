@@ -96,15 +96,24 @@ def load_ground_truth(design_dir):
     return data.get("bugs", []) if isinstance(data, dict) else []
 
 
+def _same_file(finding, bug):
+    """A bug without a `file` matches any file (one-file designs); otherwise the file must match."""
+    want = bug.get("file")
+    if not want:
+        return True
+    want = str(want).replace("\\", "/")
+    return want in (finding.get("file"), finding.get("key"))
+
+
 def match_findings_to_bugs(findings, planted_bugs):
-    """A bug is detected when a finding has the same rule AND the same line."""
+    """A bug is detected when a finding has the same rule AND the same line (and file, if given)."""
     matched_bug_ids = set()
     result_findings = []
 
     for f in findings:
         matched_id = None
         for b in planted_bugs:
-            if f["rule"] == b.get("rule") and f["line"] == b.get("line"):
+            if f["rule"] == b.get("rule") and f["line"] == b.get("line") and _same_file(f, b):
                 matched_id = b.get("id")
                 matched_bug_ids.add(matched_id)
                 break
@@ -120,17 +129,70 @@ def match_findings_to_bugs(findings, planted_bugs):
     return result_findings, len(matched_bug_ids), missed_ids, extra_findings
 
 
-def lint_design(design_name, examples_dir):
-    d_dir = Path(examples_dir) / design_name
-    buggy_file = d_dir / "buggy" / f"{design_name}.v"
-    if not buggy_file.exists():
-        raise FileNotFoundError(f"Buggy file not found: {buggy_file}")
+def _design_relative(key, design_key):
+    """File key relative to the design folder (buggy/fifo.v), or the full key if outside it."""
+    prefix = design_key.rstrip("/") + "/"
+    return key[len(prefix):] if design_key and key.startswith(prefix) else key
 
-    cmd = _get_verilator_base_cmd() + ["--lint-only", "-Wall", str(buggy_file)]
-    res = subprocess.run(cmd, capture_output=True, text=True)
-    # Verilator outputs errors and warnings on stderr
-    raw_output = res.stderr + "\n" + res.stdout
-    findings = parse_verilator_output(raw_output, default_file=f"buggy/{design_name}.v")
+
+def lint_project_findings(project):
+    """Lint every design file of a core.project.Project in one Verilator run.
+
+    Returns finding dicts {rule, file, key, line, severity, message}. `key` is the
+    project file key (repo-relative, forward slashes); `file` is that key relative to the
+    design folder, as lint.json has always written it (buggy/fifo.v). Diagnostics for
+    files outside the project are dropped. One-file and multi-file designs share this path.
+    """
+    from lint.project import lint_project
+
+    design_dir = project.manifest.parent if project.manifest else None
+    if design_dir is None:
+        # one-file layout: examples/<name>/<variant>/<name>.v -> design folder examples/<name>
+        design_dir = (Path(project.repo_root) / project.sources[0]).parent.parent
+    try:
+        design_key = design_dir.resolve().relative_to(Path(project.repo_root).resolve()).as_posix()
+    except ValueError:
+        design_key = ""
+    if design_key == ".":
+        design_key = ""
+    findings = []
+    for f in lint_project({"files": project.files, **project.lint_options()}):
+        if f["file"] is None:
+            continue
+        findings.append({"rule": f["rule"], "file": _design_relative(f["file"], design_key),
+                         "key": f["file"], "line": f["line"], "severity": f["severity"],
+                         "message": f["message"]})
+    return findings
+
+
+def find_repo_root(path):
+    """The nearest folder at or above path that holds a .git entry; ValueError naming path if none."""
+    start = Path(path).resolve()
+    for d in (start, *start.parents):
+        if (d / ".git").exists():
+            return d
+    raise ValueError(f"cannot find the repo root for {start}: no .git at or above it; "
+                     f"pass repo_root= explicitly")
+
+
+def lint_design(design_name, examples_dir, project=None, repo_root=None):
+    """Lint one design: examples_dir/<name> in the one-file layout or with a veripilot.toml.
+
+    project: an already loaded core.project.Project (skips loading).
+    repo_root: root that project keys are relative to; default: this repo when the design is
+    inside it, else the nearest folder above the design with a .git (clear error if none).
+    """
+    from core.project import load_project
+
+    d_dir = Path(examples_dir) / design_name
+    if project is None:
+        has_manifest = (d_dir / "veripilot.toml").is_file()
+        if not has_manifest and not (d_dir / "buggy" / f"{design_name}.v").exists():
+            raise FileNotFoundError(f"Buggy file not found: {d_dir / 'buggy' / f'{design_name}.v'}")
+        if repo_root is None and not _inside(d_dir, REPO_ROOT):
+            repo_root = find_repo_root(d_dir)
+        project = load_project(d_dir, variant="buggy", repo_root=repo_root)
+    findings = lint_project_findings(project)
 
     planted_bugs = load_ground_truth(d_dir)
     annotated_findings, detected_count, missed_ids, extra_cnt = match_findings_to_bugs(
@@ -147,7 +209,7 @@ def lint_design(design_name, examples_dir):
     }
 
 
-def run_all_lint(examples_dir="examples", output_path="results/lint.json"):
+def run_all_lint(examples_dir="examples", output_path="results/lint.json", repo_root=None):
     v_ver = get_verilator_version()
     designs = []
     total_planted = 0
@@ -155,8 +217,8 @@ def run_all_lint(examples_dir="examples", output_path="results/lint.json"):
 
     p_examples = Path(examples_dir)
     for d in sorted(p_examples.iterdir()):
-        if d.is_dir() and (d / "buggy" / f"{d.name}.v").exists():
-            res = lint_design(d.name, examples_dir)
+        if d.is_dir() and ((d / "buggy" / f"{d.name}.v").exists() or (d / "veripilot.toml").is_file()):
+            res = lint_design(d.name, examples_dir, repo_root=repo_root)
             designs.append(res)
             total_planted += res["planted"]
             total_detected += res["detected"]
@@ -173,10 +235,25 @@ def run_all_lint(examples_dir="examples", output_path="results/lint.json"):
 
     p_out = Path(output_path)
     p_out.parent.mkdir(parents=True, exist_ok=True)
-    with open(p_out, "w", encoding="utf-8") as f:
-        json.dump(out, f, indent=2)
+    with open(p_out, "w", encoding="utf-8", newline="\n") as f:
+        json.dump(_public(out), f, indent=2)
 
     return out
+
+
+def _public(data):
+    """lint.json as before: the internal `key` of each finding is not written."""
+    return {**data, "designs": [
+        {**d, "findings": [{k: v for k, v in f.items() if k != "key"} for f in d["findings"]]}
+        for d in data["designs"]]}
+
+
+def _inside(path, root):
+    try:
+        Path(path).resolve().relative_to(Path(root).resolve())
+        return True
+    except ValueError:
+        return False
 
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
@@ -203,7 +280,7 @@ def build_lint_section(lint_data, examples_dir="examples"):
             warnings.append({
                 "design": design["name"],
                 "rule": f["rule"],
-                "file": _repo_relative(examples_dir, design["name"], f["file"]),
+                "file": f.get("key") or _repo_relative(examples_dir, design["name"], f["file"]),
                 "line": f["line"],
                 "severity": f["severity"],
                 "message": f["message"],
@@ -235,7 +312,7 @@ def write_lint_section(results_path, lint_data, examples_dir="examples"):
 
     path.parent.mkdir(parents=True, exist_ok=True)
     tmp = path.with_suffix(".json.tmp")
-    tmp.write_text(json.dumps(doc, indent=2) + "\n", encoding="utf-8")
+    tmp.write_text(json.dumps(doc, indent=2) + "\n", encoding="utf-8", newline="\n")
     tmp.replace(path)
     return doc
 
