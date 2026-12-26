@@ -147,22 +147,31 @@ def test_repo_root_is_found_from_git_not_guessed(tmp_path):
     assert find_repo_root(deep) == tmp_path.resolve()
 
 
-def test_no_repo_root_is_a_clear_error(tmp_path, monkeypatch):
-    import lint.linter as L
+def test_no_repo_root_is_a_clear_error(tmp_path):
+    if any((d / ".git").exists() for d in (tmp_path, *tmp_path.resolve().parents)):
+        pytest.skip("the temp folder is itself inside a git repo")
     d = tmp_path / "examples" / "uart"
     _write(d / "veripilot.toml", MANIFEST)
-    monkeypatch.setattr(L, "find_repo_root", lambda p: (_ for _ in ()).throw(
-        ValueError(f"cannot find the repo root for {p}")))
-    with pytest.raises(ValueError, match="repo root"):
+    with pytest.raises(ValueError, match="cannot find the repo root") as err:
         lint_design("uart", tmp_path / "examples")
+    assert str(d.resolve()) in str(err.value)      # the error names the design folder
+
+
+class _Stop(Exception):
+    """Ends lint_design right after load_project was called."""
 
 
 def test_explicit_repo_root_is_used(tmp_path, monkeypatch):
     import core.project as CP
     seen = {}
-    monkeypatch.setattr(CP, "load_project", lambda *a, **k: seen.update(k) or (_ for _ in ()).throw(StopIteration))
+
+    def stop(*a, **k):
+        seen.update(k)
+        raise _Stop
+
+    monkeypatch.setattr(CP, "load_project", stop)
     d = tmp_path / "examples" / "uart"
     _write(d / "veripilot.toml", MANIFEST)
-    with pytest.raises(StopIteration):
+    with pytest.raises(_Stop):
         lint_design("uart", tmp_path / "examples", repo_root=tmp_path)
     assert seen["repo_root"] == tmp_path
