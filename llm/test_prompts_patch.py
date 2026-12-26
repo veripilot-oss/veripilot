@@ -195,3 +195,23 @@ def test_second_file_header_after_a_hunk_is_still_found():
     res = patch.apply_patch(diff, {"a.v": "x\n", "b.v": "y\n"}, ["a.v", "b.v"])
     assert res.ok, res.error
     assert res.files == {"a.v": "X\n", "b.v": "Y\n"}
+
+
+def test_wrong_indentation_is_repaired_when_the_lines_match_uniquely():
+    files = {"a.v": "module a;\n    always @(*) begin\n        x = 1;\n        y = 2;\n    end\nendmodule\n"}
+    diff = "--- a.v\n+++ a.v\n@@\n-      x = 1;\n+      x = 3;\n"  # 6 spaces instead of 8
+    r = patch.apply_patch(diff, files, ["a.v"])
+    assert r.ok and "        x = 3;\n" in r.files["a.v"] and "        y = 2;" in r.files["a.v"]
+
+
+def test_wrong_indentation_with_two_possible_places_is_still_rejected():
+    files = {"a.v": "    x = 1;\n        x = 1;\n"}
+    diff = "--- a.v\n+++ a.v\n@@\n- x = 1;\n+ x = 2;\n"
+    assert not patch.apply_patch(diff, files, ["a.v"]).ok
+
+
+def test_different_text_is_not_matched_loosely():
+    files = {"a.v": "    x = 1;\n"}
+    diff = "--- a.v\n+++ a.v\n@@\n-  x = 9;\n+  x = 2;\n"
+    r = patch.apply_patch(diff, files, ["a.v"])
+    assert not r.ok and "does not match" in r.error

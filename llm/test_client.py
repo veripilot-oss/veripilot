@@ -159,9 +159,41 @@ def test_retry_after_header_is_honoured_and_capped(monkeypatch):
         return urllib.error.HTTPError("http://x", code, "err", {"retry-after": wait}, io.BytesIO(b""))
 
     delays = []
-    with patch("urllib.request.urlopen", side_effect=[http(429, "13"), http(429, "500"), _reply("ok")]):
+    with patch("urllib.request.urlopen", side_effect=[http(429, "13"), http(429, "30"), _reply("ok")]):
         assert client.complete("q", sleep=delays.append) == "ok"
     assert delays == [14.0, client.MAX_WAIT]
+
+
+def _http_body(code, body, wait=None):
+    hdr = {"retry-after": wait} if wait else {}
+    return urllib.error.HTTPError("http://x", code, "err", hdr, io.BytesIO(body.encode()))
+
+
+def test_daily_quota_stops_at_once_and_says_why(monkeypatch):
+    monkeypatch.setenv("VERIPILOT_LLM_API_KEY", FAKE_KEY)
+    body = "Rate limit reached ... on requests per day (RPD): Limit 100, Used 100"
+    with patch("urllib.request.urlopen", side_effect=[_http_body(429, body)]) as m:
+        assert client.complete("q", sleep=_no_sleep) is None
+    assert m.call_count == 1 and client.quota_hit
+    assert "HTTP 429" in client.last_error and "quota" in client.failure_note()
+    assert FAKE_KEY not in client.failure_note()
+
+
+def test_a_very_long_retry_after_stops_instead_of_waiting(monkeypatch):
+    monkeypatch.setenv("VERIPILOT_LLM_API_KEY", FAKE_KEY)
+    with patch("urllib.request.urlopen", side_effect=[_http_body(429, "slow down", "500")]) as m:
+        assert client.complete("q", sleep=_no_sleep) is None
+    assert m.call_count == 1 and client.quota_hit
+
+
+def test_last_error_names_the_cause_and_clears_on_success(monkeypatch):
+    monkeypatch.setenv("VERIPILOT_LLM_API_KEY", FAKE_KEY)
+    with patch("urllib.request.urlopen", side_effect=[_http_body(401, "bad key")]):
+        assert client.complete("q", sleep=_no_sleep) is None
+    assert client.last_error.startswith("HTTP 401") and not client.quota_hit
+    with patch("urllib.request.urlopen", return_value=_reply("ok")):
+        assert client.complete("q", use_cache=False) == "ok"
+    assert client.last_error == ""
 
 
 @pytest.mark.parametrize("encoding", ["utf-8", "utf-8-sig"])
